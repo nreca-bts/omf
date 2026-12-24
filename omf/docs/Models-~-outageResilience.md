@@ -407,6 +407,8 @@ The chart gives the customers' sustained and momentary interruption costs and th
 
 ### Cost reduction by upgrade
 
+A headline gives the total, as "$210,779 saved for customers every year by 6 upgrades, 71% of today's outage costs". The chart under it starts with what outages cost customers a year on the Existing circuit and ends with what they still cost on the Upgraded circuit. Between the two each upgrade has one step, its savings on all its outages added up, the largest first. The step's hover box lists the outages, or with failure rates gives their count. With many upgrades the ten that change the cost the most have a step each and one more step, as "13 more upgrades", holds the rest. An upgrade that saves nothing has no step, and one that raises the cost has a step the other way. The steps are sorted by size, not in the order the upgrades went in, which is the order the savings are credited in. Without upgrades there is no headline and no chart.
+
 The table gives what each upgrade saves on each outage, or with failure rates on all its outages together. Savings are credited in pick order, the custom user upgrades first and then the search's picks, each with what it saves on top of the ones before it, so they add up to the Total row. The avoided cell reads "$46,402 of $59,196 (78%)" for the first upgrade on an outage and "$3,198 of the remaining $12,793 (25%) or $3,198 of the whole $59,196 (5%)" for a later one. The description says how the upgrade lowers the cost, "by preventing the outage", "by making the outage happen less often", "by keeping more loads energized during the outage" or "by restoring loads sooner during the outage". A None row lists the outages no upgrade changes.
 
 ### Equipment and upgrade locations

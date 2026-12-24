@@ -79,7 +79,8 @@ sections. NPV over the Analysis Period holds a chart of the customers' and the u
 column with its hover text (npvTooltips).
 Annual outage costs holds two charts side by side, the parts of the customers' and of the utility's cost of
 outages a year on the existing circuit and on the upgraded circuit, each column with its part's hover text (costTooltips).
-Cost reduction by upgrade holds a table, with a record a row for each outage of each upgrade and with failure
+Cost reduction by upgrade holds a waterfall chart from the existing circuit's customers' cost of outages a year down to the
+upgraded circuit's, a step for each upgrade's savings, which the page draws from its table's rows, and the table, with a record a row for each outage of each upgrade and with failure
 rates a row for each upgrade, each with its parts, the outage's cost, what the upgrade avoids there, each outage's
 change credited first to the custom user upgrades and then to the search's picks in the order it picked them, and a
 description of how it lowers the outage's cost (pickOrderShares, reasonsBetween, avoidedCostTable). Then the map Equipment
@@ -10176,7 +10177,7 @@ def noteNames(names):
 	(noteLines), keyed as methodsNotes keys the notes, in the page's order from top to bottom, with the run's names of the
 	circuits (names, a Names). '''
 	return {'npvChart': 'NPV chart', 'customerCosts': 'Annual outage costs chart, customer side',
-		'utilityCosts': 'Annual outage costs chart, utility side', 'avoidedCosts': f'{AVOIDED_COST_TITLE} table',
+		'utilityCosts': 'Annual outage costs chart, utility side', 'costReductionChart': f'{AVOIDED_COST_TITLE} chart', 'avoidedCosts': f'{AVOIDED_COST_TITLE} table',
 		'equipmentExisting': f'Equipment and upgrade locations map, {names.existing} table', 'equipmentUpgraded': f'Equipment and upgrade locations map, {names.upgraded} table',
 		'restorationMap': 'Restoration times map', 'reliability': 'Reliability metrics charts', 'timeline': 'Outage timeline chart',
 		'statistics': 'Outages by cause and Outages by failed component type tables', 'outages': 'Outage log table', 'generatorLoads': 'Generator-supported loads table',
@@ -10197,7 +10198,7 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 	''' The notes on the page's charts and tables, which the methods log holds after its other lines (noteLines), keyed as
 	NOTE_NAMES keys them, with the run's own numbers where a note quotes an input. They are the notes on the NPV section's
 	chart, on the customer side and the utility side of the Annual outage costs section's chart, on the Cost
-	reduction by upgrade table, on the Existing circuit and Upgraded circuit tables under the equipment map, on the restoration
+	reduction by upgrade chart (with circuit upgrades alone, since the page has no chart without them) and table, on the Existing circuit and Upgraded circuit tables under the equipment map, on the restoration
 	times map (restorationNotes, from writeMap), on the reliability metrics charts, on the outage
 	timeline (with a record of outages alone, since failure rates have no timeline), its tables by cause and by failed
 	component type and its Outage log, on the generator-supported loads table, on the tables under the protection zones map
@@ -10251,6 +10252,12 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			'by + failed together in one outage.')
 	avoidedCosts.append('The same upgrade can appear in multiple rows because it avoids multiple outages. An outage\'s cost is counted once in the Total row, though the outage has '
 		'a row for each upgrade that avoids part of it.')
+	# The Cost reduction by upgrade chart's notes say what its bars are and why its order is not the order of the credit.
+	costReductionChart = [f'The first bar is what outages cost customers a year on {names.theExisting}, and the last bar is what they still cost on {names.theUpgraded}. Each upgrade has one step '
+		'between them, its savings on all of its outages added up. An upgrade that saves nothing has no step and is in the table alone, and one that raises the cost has a step the other way. When '
+		'many upgrades change the cost, the ones that change it the most have a step each and one more step holds the rest.',
+		'The steps are sorted by size, from the largest saving to the smallest, while the savings are credited in the order the upgrades went in. A step is what its upgrade saved on top of the '
+		'upgrades that went in before it, which are not always the ones above it in the chart.'] if options else []
 	# The notes on the utility side of the Annual outage costs section's chart say what the utility saves and where the
 	# upgrades' own costs are, and the outage credits note comes only when an Outage Credit is set.
 	utility = ['This chart shows how much the utility will save as a result of the utility installing equipment and performing labor to prevent and shorten future '
@@ -10294,6 +10301,7 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			'future outages.',
 			f'Each interruption is priced by ICE Calculator 2 for the customer\'s class, or by the customer\'s own costs in {DEFAULT_CUSTOMERS}.'],
 		'utilityCosts': utility,
+		'costReductionChart': costReductionChart,
 		'avoidedCosts': avoidedCosts,
 		'reliability': [f'IEEE 1366 indices a year under normal conditions, the model\'s scope. An interruption longer than {settings["momentaryMinutes"]:g} '
 			f'minute{"" if settings["momentaryMinutes"] == 1 else "s"} (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI and CAIDI. A shorter one is momentary '
@@ -12154,7 +12162,7 @@ def work(modelDir, inputDict):
 		shutil.rmtree(runtimeDir)
 	return {
 		# The values of the NPV section (npvChart) with their hover texts (npvTooltips), of the Cost reduction by upgrade section's
-		# table (avoidedCostTable) and of the Bill of materials section's pie (upfrontBreakdown).
+		# chart and table (avoidedCostTable) and of the Bill of materials section's pie (upfrontBreakdown).
 		'upgradedNpv': npvValues,
 		'npvTooltips': npvTooltips(p),
 		'upfrontBreakdown': upfrontBreakdown(options),

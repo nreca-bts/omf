@@ -6253,16 +6253,19 @@ def _testDefaultModelUpgradeRuns():
     assert not any(w.startswith('The Budget of') for w in _logged(cappedLoc)['warning']) and [line for line in cappedMethods if line.startswith('With the Budget of')] == ['With the Budget of $250,000 '
         'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2 and custom user upgrade 1. '
         'Their rounds are the rows of step 0 of log_greedy_upgrades_search.csv, each trial with its benefit/cost and whether it went in, and each one that did not fit.']
-    # The default run's methods log ends in the 37 lines of the notes on the page's charts and tables, each opening with the
+    # The default run's methods log ends in the 41 lines of the notes on the page's charts and tables, each opening with the
     # name of its chart or table, in the page's order, the Cost reduction by upgrade table's among them saying
     # that the custom user upgrades went in the best benefit/cost first, and the restoration times map's last one on outage 1,
     # which the trim makes happen less often. Its warnings log holds its 5 warnings in its one column, the count the page's
     # line at the top gives.
     cappedNotes = _notes(cappedLoc)
-    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 7, 1, 1, 3, 3, 1, 1, 3, 1, 2, 4, 2] and cappedMethods[-39:] == model.noteLines(cappedNotes), cappedMethods[-39:]
+    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 2, 7, 1, 1, 3, 3, 1, 1, 3, 1, 2, 4, 2] and cappedMethods[-41:] == model.noteLines(cappedNotes), cappedMethods[-41:]
     assert model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[True]) in cappedNotes['avoidedCosts'] and any(note.startswith('The custom user upgrades are installed whatever their benefit/cost, the best '
         'benefit/cost first while one still fits the Budget.') for note in cappedNotes['avoidedCosts'])
-    assert cappedMethods[-39].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    assert cappedMethods[-41].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    # The Cost reduction by upgrade chart's lines come before its table's and say that the steps run by size and the credit by turn.
+    assert cappedMethods[-31].startswith('Cost reduction by upgrade chart. The first bar is what outages cost customers a year on the existing circuit') and cappedMethods[-30].startswith(
+        'Cost reduction by upgrade chart. The steps are sorted by size') and cappedMethods[-29].startswith('Cost reduction by upgrade table. ')
     assert cappedNotes['restorationMap'][-1] == 'On the upgraded circuit outage 1 happens 75% as often as before.' and cappedMethods[-2].startswith('Bill of materials table. Every upgrade row') and cappedMethods[-1].startswith('Bill of materials table. The column "Up-front cost at 7%')
     assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 5 and 'warnings' not in cappedData and 'notes' not in cappedData
     # The restoration times map of the default run. Outage 1 keeps 135 loads out 296 min until the repair on the existing
@@ -6366,9 +6369,9 @@ def _testDefaultModelUpgradeRuns():
     assert not any(line.startswith('The restoration times map shows one outage at a time.') for line in ratesMethods) and all(
         ratesColoring[name]['columnLabels'] == {} and 'specialValues' not in ratesColoring[name] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
     # Its methods log ends in the 33 lines of its notes in the page's order, the reclosing note of failure rates, the None
-    # row's note and the Outage log's note on underground failures among them, and none on a tie the model generated, on
-    # generator-supported loads, since nothing is proposed, or on the outage timeline, which failure rates do not have.
-    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 6, 1, 0, 2, 2, 0, 1, 4, 0, 2, 4, 2] and ratesMethods[-34:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
+    # row's note and the Outage log's note on underground failures among them, and none on a tie the model generated, on the
+    # Cost reduction by upgrade chart or generator-supported loads, since nothing is proposed, or on the outage timeline, which failure rates do not have.
+    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 0, 6, 1, 0, 2, 2, 0, 1, 4, 0, 2, 4, 2] and ratesMethods[-34:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
     assert any(note.startswith('With failure rates, each input_failureRates.csv row\'s share_of_failures_cleared_by_reclosing') for note in ratesNotes['avoidedCosts'])
     assert any(note.startswith('The None row lists the outages') for note in ratesNotes['avoidedCosts'])
     assert (ratesMap.iloc[:, 1:4] != '').all().all() and (ratesMap['MAIFI_E (momentary events a year)'] == '').all() and set(ratesMap['SAIFI (interruptions a year)']) == {'0.00'}
@@ -7399,6 +7402,8 @@ def _testCallerRun():
     titles = lambda text: [title for title in re.findall(r'<p class="reportTitle[^>]*>([^<]*)</p>', text)]
     page, ownPage = __neoMetaModel__.renderTemplate(loc), __neoMetaModel__.renderTemplate(ownLoc)
     assert titles(page) == ['Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log'] and 'id="logsLine"' in page and 'name="inputForm"' not in page and 'id="npvChart"' not in page
+    # The Cost reduction by upgrade section has its chart above its table, and neither is on the caller's page.
+    assert 0 < ownPage.index('id="costReductionChart"') < ownPage.index('id="avoidedCostTable"') and 'id="costReductionChart"' not in page
     assert titles(ownPage) == ['Model Input', '', 'Annual outage costs', 'Cost reduction by upgrade', 'Equipment and upgrade locations', 'Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log',
         'New backup generators', 'Protection zones', 'Bill of materials', 'Raw Input and Output Files']
     assert '"theUpgraded": "the circuit with the microgrids"' in page and 'SHOW_DOLLARS = false;' in page and '"theUpgraded": "the upgraded circuit"' in ownPage and 'SHOW_DOLLARS = true;' in ownPage

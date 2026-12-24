@@ -169,6 +169,13 @@
 			table#avoidedCostTable td:first-child div.orLine { white-space:normal; }
 		}
 		table#avoidedCostTable th, table#avoidedCostTable td { padding:3px 4px; }
+		/* Above that table, in the same card, the savings chart with its headline, the year's total in large type and the words
+		   that go on from it. The chart is 980 px wide, 10 px in from the card's left edge, and its hover box is 360 px wide at the
+		   right of the plot, below or above the row under the mouse (costReductionHoverBox in the script). */
+		div#costReductionHost { width:980px; padding:10px 0 0 10px; }
+		p#costReductionHeadline { display:flex; align-items:baseline; gap:16px; margin:0 0 4px 0; font-size:16px; line-height:22px; text-align:left; }
+		p#costReductionHeadline b { flex:none; font-size:40px; line-height:44px; }
+		div#costReductionHoverBox { right:20px; width:360px; }
 		/* A map, the outage timeline or the outage log with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
 		   Under the section's heading come a row of the tabs (orTabs) and the card that holds the map, the timeline or the log, in one
 		   div with the section's id. The row is 40 px tall
@@ -350,10 +357,16 @@
 		</div>
 		{% endif %}
 		{% if 'costReductions' in shown %}
-		<!-- The Cost reduction by upgrade section holds its table across the card's whole width, in a block of its own that
-		     scrolls when it is long. -->
+		<!-- The Cost reduction by upgrade section holds in one card the savings chart with its headline and its hover box
+		     (orHoverBox), hidden when nothing is proposed or the page shows no dollars, and under it its table across the card's
+		     whole width, in a block of its own that scrolls when it is long. -->
 		<p class="reportTitle">Cost reduction by upgrade</p>
 		<div class="tightContent">
+			<div class="orHoverHost orHidden" id="costReductionHost">
+				<p id="costReductionHeadline"></p>
+				<div id="costReductionChart"></div>
+				<div class="orHoverBox orHidden" id="costReductionHoverBox"></div>
+			</div>
 			<div class="orPadded orNoHeading" id="avoidedCostTableBlock">
 				<div class="orScroll"><table id="avoidedCostTable" class="orTable"></table></div>
 			</div>
@@ -913,6 +926,128 @@
 			}
 			var avoidedRows = avoidedTable.rows.concat(avoidedTable.none ? [avoidedTable.none] : [], [avoidedTable.total]);
 			table('avoidedCostTable', AVOIDED_HEADERS, avoidedRows.map(avoidedCells), avoidedRows.map(function(r) { return r.kind === 'upgrade' ? '' : r.kind; }), null);
+			// The savings chart above the table, a horizontal waterfall drawn from the table's rows. Its first bar is the existing
+			// circuit's customers' cost of outages a year and its last bar the upgraded circuit's, and between them each upgrade has
+			// one step, what it saves on all its outages added up, the largest saving first. An upgrade whose change shows as $0,
+			// under 50 cents either way as in totalText, has no step, and one that raises the cost has a step the other way.
+			// With more upgrades than COST_STEPS, the ones that change the cost the most have a step each and one last step holds the rest,
+			// unless the rest is a single upgrade, which has its own step in the same room.
+			var COST_STEPS = 10, COST_HOVER_LINES = 8;
+			function costPlaces(r) {
+				// The types of an upgrade's parts, each once, and the parts' places, read from the lines of its Upgrade cell (partLine in
+				// the model), "Fuse at l_2021_2022" being a Fuse "at l_2021_2022". A part with no place, a generator's islanding switch
+				// and disconnect, goes under the others, and a custom user upgrade's name is left to the hover box and the table.
+				var types = [], places = [], lines = [];
+				r.parts.forEach(function(p, i) {
+					var line = p.line.replace(/ \(custom user upgrade \d+\)$/, ''), tie = /^Tie (.*)$/.exec(line), found = tie ? [line, 'Tie', (r.parts.length > 1 ? 'tie ' : '') + tie[1]] :
+						/^(.*?) ((?:at|on) .*)$/.exec(line);
+					if (!found && i > 0) { return; }
+					if (types.indexOf(found ? found[1] : line) === -1) { types.push(found ? found[1] : line); }
+					if (found) { places.push(found[2]); }
+					lines.push(p.line);
+				});
+				return {name: types.join(' + '), place: places.join(', '), title: lines.join(', ')};
+			}
+			function costSteps() {
+				// The chart's steps in their order, each with its label, what it avoids a year and its hover box's title and lines.
+				var byOption = {}, steps = [];
+				avoidedTable.rows.forEach(function(r) {
+					if (r.kind !== 'upgrade' || r.avoided === null) { return; }
+					if (!byOption.hasOwnProperty(r.option)) { steps.push(byOption[r.option] = Object.assign(costPlaces(r), {avoided: 0, count: 1, rows: []})); }
+					byOption[r.option].avoided += r.avoided;
+					byOption[r.option].rows.push(r);
+				});
+				steps = steps.filter(function(s) { return Math.abs(s.avoided) >= 0.5; });
+				steps.forEach(function(s) {
+					// With failure rates the upgrade's one row speaks of all its outages, whose savings the page does not have apart.
+					s.lines = avoidedTable.byUpgrade ? s.rows.map(function(r) { return r.description; }) : costLines(s.rows.map(function(r) {
+						return {text: 'Outage ' + r.outage_id + (r.causes ? ', ' + r.causes : ''), avoided: r.avoided}; }));
+				});
+				steps.sort(function(a, b) { return Math.abs(b.avoided) - Math.abs(a.avoided); });
+				var rest = steps.length > COST_STEPS + 1 ? steps.splice(COST_STEPS) : [];
+				steps.sort(function(a, b) { return b.avoided - a.avoided; });
+				if (rest.length) {
+					var name = num(rest.length, 0) + ' more upgrades', raised = rest.some(function(s) { return s.avoided < 0; });
+					steps.push({name: name, title: name, count: rest.length, place: raised ? 'smaller changes, added up' : 'smaller savings, added up',
+						avoided: rest.reduce(function(sum, s) { return sum + s.avoided; }, 0), lines: costLines(rest.map(function(s) { return {text: s.title, avoided: s.avoided}; }))});
+				}
+				return steps;
+			}
+			function costChange(avoided) { return avoided < 0 ? 'costs ' + money(-avoided) + ' more' : 'saves ' + money(avoided); }
+			function costLines(items) {
+				// A line for each item with its change a year, the largest saving first, and after COST_HOVER_LINES of them how many more there are.
+				var lines = items.slice().sort(function(a, b) { return b.avoided - a.avoided; }).map(function(item) { return item.text + ': ' + costChange(item.avoided) + '.'; });
+				return lines.length > COST_HOVER_LINES ? lines.slice(0, COST_HOVER_LINES).concat('and ' + num(lines.length - COST_HOVER_LINES, 0) + ' more') : lines;
+			}
+			function costHeadline(total, stepped) {
+				// The headline, [the large words, the words after them], from the Total row's own numbers, rounded as the table rounds them.
+				// stepped is how many upgrades the steps hold, and when none has a step the headline counts every upgrade.
+				var count = stepped || total.upgrades, by = num(count, 0) + (count === 1 ? ' upgrade' : ' upgrades');
+				if (Math.abs(total.avoided) < 0.5) { return ['No savings', 'for customers from ' + by + ', which ' + (count === 1 ? 'leaves' : 'leave') + ' the annual outage cost at ' + money(total.outage_cost)]; }
+				var share = Math.abs(total.outage_cost) < 0.005 ? '' : ', ' + sharePercent(Math.abs(total.avoided), total.outage_cost) + ' of today\'s outage costs';
+				return [money(Math.abs(total.avoided)), (total.avoided > 0 ? 'saved for customers every year by ' : 'more in outage costs for customers every year with ') + by + share];
+			}
+			function drawCostReduction() {
+				var total = avoidedTable.total, steps = costSteps(), WIDTH = 980, LEFT = 290, RIGHT = 20, ROW = 46, TOP = 8, BOTTOM = 52;
+				// The chart's rows from top to bottom, each from its low end to its high end, and the cost after it (edge), where the next row starts.
+				// kind is the row's trace, 0 the existing circuit, 1 the upgraded circuit, 2 the savings and 3 the steps that raise the cost.
+				var running = total.outage_cost;
+				var rows = [{kind: 0, name: NAMES.existing, place: '', low: 0, high: running, edge: running, text: '<b>' + money(running) + '</b>', title: NAMES.existing,
+					lines: ['What outages cost customers a year on ' + NAMES.theExisting + '.', money(running) + ' a year.']}];
+				steps.forEach(function(s) {
+					var before = running;
+					running -= s.avoided;
+					rows.push({kind: s.avoided < 0 ? 3 : 2, name: s.name, place: s.place, low: Math.min(before, running), high: Math.max(before, running), edge: running, text: costChange(s.avoided), title: s.title,
+						lines: [(s.avoided < 0 ? 'Costs customers ' + money(-s.avoided) + ' more a year.' : 'Saves customers ' + money(s.avoided) + ' a year.')].concat(s.lines)});
+				});
+				rows.push({kind: 1, name: NAMES.upgraded, place: '', low: 0, high: total.upgraded_cost, edge: total.upgraded_cost, text: '<b>' + money(total.upgraded_cost) + '</b>', title: NAMES.upgraded,
+					lines: ['What outages still cost customers a year on ' + NAMES.theUpgraded + '.', money(total.upgraded_cost) + ' a year.']});
+				var headline = costHeadline(total, steps.reduce(function(sum, s) { return sum + s.count; }, 0)), headlineBox = document.getElementById('costReductionHeadline'), large = document.createElement('b'), words = document.createElement('span');
+				large.textContent = headline[0];
+				words.textContent = headline[1];
+				headlineBox.replaceChildren(large, words);
+				document.getElementById('costReductionHost').classList.remove('orHidden');
+				// A label's two lines, the name in bold and the place under it in small gray text, each cut to the room left of the
+				// plot, since a long one would run off the chart. The hover box has the whole of both.
+				var pen = document.createElement('canvas').getContext('2d'), FONT = 'Helvetica, Arial, sans-serif';
+				function fitted(text, font) {
+					pen.font = font + ' ' + FONT;
+					if (pen.measureText(text).width <= LEFT - 24) { return escapeHtml(text); }
+					while (text && pen.measureText(text + '...').width > LEFT - 24) { text = text.slice(0, -1); }
+					return escapeHtml(text.trim()) + '...';
+				}
+				function label(r) { return '<b>' + fitted(r.name, 'bold 14px') + '</b>' + (r.place ? '<br><span style="font-size:11px;color:#666">' + fitted(r.place, '11px') + '</span>' : ''); }
+				// The axis runs from $0, or from the lowest step if that is under $0, to the highest cost with room at its right for the longest dollars.
+				pen.font = 'bold 14px ' + FONT;
+				var low = Math.min.apply(null, rows.map(function(r) { return r.low; })), high = Math.max.apply(null, rows.map(function(r) { return r.high; }));
+				var plot = WIDTH - LEFT - RIGHT, room = 12 + Math.max.apply(null, rows.map(function(r) { return pen.measureText(r.text.replace(/<\/?b>/g, '')).width; }));
+				var range = [low, low + Math.max(high - low, 1) * plot / (plot - room)];
+				// The traces come in the order existing circuit, upgraded circuit, savings, and steps that raise the cost only when there are some, so
+				// that plotly gives them its first colors, and last one trace of clear bars across the whole plot that carries the hover,
+				// so that a step of a few pixels has its hover too.
+				var kinds = rows.some(function(r) { return r.kind === 3; }) ? [0, 1, 2, 3] : [0, 1, 2], places = rows.map(function(r, i) { return i; });
+				Plotly.newPlot('costReductionChart', kinds.map(function(kind) {
+					var mine = places.filter(function(i) { return rows[i].kind === kind; });
+					return {type: 'bar', orientation: 'h', width: 0.62, y: mine, base: mine.map(function(i) { return rows[i].low; }), x: mine.map(function(i) { return rows[i].high - rows[i].low; }),
+						text: mine.map(function(i) { return rows[i].text; }), textposition: 'outside', constraintext: 'none', cliponaxis: false, hoverinfo: 'skip'};
+				}).concat([{type: 'bar', orientation: 'h', width: 1, y: places, base: places.map(function() { return range[0]; }), x: places.map(function() { return range[1] - range[0]; }),
+					marker: {color: 'rgba(0, 0, 0, 0)'}, hoverinfo: 'none'}]), {barmode: 'overlay', width: WIDTH, height: TOP + BOTTOM + rows.length * ROW, margin: {t: TOP, b: BOTTOM, l: LEFT, r: RIGHT}, font: {size: 14, family: FONT},
+					showlegend: false, hovermode: 'closest',
+					xaxis: Object.assign({title: {text: 'Customer outage cost ($) per year', font: {size: 14}}, tickprefix: '$', separatethousands: true, exponentformat: 'none', range: range, fixedrange: true}, high === low ? {tickvals: [0]} : {}),
+					yaxis: {range: [rows.length - 0.5, -0.5], tickvals: places, ticktext: rows.map(label), ticklabelstandoff: 8, showgrid: false, zeroline: false, fixedrange: true},
+					// A thin line from each bar's end to the next bar.
+					shapes: rows.slice(0, -1).map(function(r, i) { return {type: 'line', x0: r.edge, x1: r.edge, y0: i + 0.31, y1: i + 0.69, line: {width: 1}}; })}, {displaylogo: false, displayModeBar: false});
+				var box = document.getElementById('costReductionHoverBox'), chart = document.getElementById('costReductionChart');
+				chart.on('plotly_hover', function(event) {
+					// The box hangs below the row under the mouse in the upper half of the chart and stands above it in the lower half, so it never covers that row.
+					var i = event.points[0].pointNumber, r = rows[i], below = i < rows.length / 2;
+					showHoverBox(box, plotColor('costReductionChart', r.kind), r.title, r.lines);
+					box.style.top = below ? (chart.offsetTop + TOP + (i + 1) * ROW) + 'px' : 'auto';
+					box.style.bottom = below ? 'auto' : (box.parentNode.offsetHeight - chart.offsetTop - TOP - i * ROW) + 'px';
+				});
+				chart.on('plotly_unhover', function() { box.classList.add('orHidden'); });
+			}
+			if (SHOW_DOLLARS && avoidedTable.total.upgrades > 0) { drawCostReduction(); }
 			{% endif %}
 			{% if 'reliability' in shown %}
 			// The reliability metrics: six small charts, each with its own axis, in one grid with one legend.
