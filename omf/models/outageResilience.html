@@ -77,8 +77,8 @@
 		/* The reliability charts' grid holds each chart in a box of its own size (orHoverHost) with its hover box. */
 		div.orGrid { display:grid; grid-template-columns:repeat(3, 320px); grid-gap:6px; margin-bottom:10px; }
 		div.orGrid > div, div.orGrid div.orMetricChart { height:290px; }
-		/* A report title of class orPageBreak starts a new printed page, above each map and above the outage timeline. */
-		p.reportTitle.orPageBreak { page-break-before:always; }
+		/* A section of class orPageBreak, each map's and the outage timeline's, starts a new printed page with its heading. */
+		div.orPageBreak { page-break-before:always; }
 		/* The outage timeline is as wide as the 1000 px page, with its legend in one row under it. */
 		div#timelineChart { width:1000px; height:420px; }
 		/* The two charts of the annual outage costs are one figure as wide as the 1000 px page and as tall as the
@@ -183,8 +183,9 @@
 		p#costReductionHeadline b { flex:none; font-size:40px; line-height:44px; }
 		div#costReductionHoverBox { right:20px; width:360px; }
 		/* A map, the outage timeline or the outage log with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
-		   Under the section's heading come a row of the tabs (orTabs) and the card that holds the map, the timeline or the log, in one
-		   div with the section's id. The row is 40 px tall
+		   A row of the section's heading and the tabs (orTabs) and the card that holds the map, the timeline or the log are in one
+		   div with the section's id. The heading stands at the left of the row, in line with the headings of the other sections,
+		   its text level with the tabs' labels, and one too long for its room wraps to two lines of 20 px. The row is 40 px tall
 		   and as wide as the card, with no background, so the page's gray shows left of the tabs, right of them and between
 		   them. The tabs stand in it at the right, Existing circuit left of Upgraded circuit, 240 by 40 px with their 16 px
 		   labels in the middle and 10 px apart, the right one 20 px in from the card's right edge, and their bottoms are on the
@@ -212,7 +213,8 @@
 		   at the left, the right and the top and 12 px under it, in a box of the map's own 980 by 794 px size (orMapSpot), so
 		   the page does not shift when the map appears. */
 		div.orTabs { position:relative; z-index:0; display:flex; justify-content:flex-end; gap:10px; box-sizing:border-box; width:1000px; height:40px;
-			margin:0 auto; padding-right:20px; }
+			margin:22px auto 0 auto; padding-right:20px; }
+		div.orTabs p.reportTitle { flex:1; align-self:center; width:auto; margin:0; padding:1px 10px 0 10px; line-height:20px; }
 		div.orTabs svg.orOutline { position:absolute; left:0; top:0; width:100%; height:50px; z-index:-1; pointer-events:none; }
 		div.orTabs svg.orOutline path { stroke:lightgray; }
 		div.orTabs svg.orOutline path.orOtherTab { fill:#f0f0f0; }
@@ -378,9 +380,9 @@
 			</div>
 		</div>
 		{% endif %}
-		<!-- The three maps, each under its own heading, the equipment map first, then the restoration times map, the reliability
-		     metrics, the outage timeline, the outage log, the new backup generators and the protection zones map. Under each heading a div with the
-		     map's id holds the row of the map's Existing circuit and Upgraded circuit tabs (orTabs) and then its card, where the map
+		<!-- The three maps, each with its own heading, the equipment map first, then the restoration times map, the reliability
+		     metrics, the outage timeline, the outage log, the new backup generators and the protection zones map. A div with the
+		     map's id holds the row of the map's heading and its Existing circuit and Upgraded circuit tabs (orTabs) and then its card, where the map
 		     (orMap) is drawn when it is scrolled into view. The equipment map and the protection zones map each have a table for
 		     each tab under the map in the same card, with no heading, which switches with the tabs. The restoration times map's card
 		     holds under the map a block of its two dropdowns and an outage table for each tab, which setUpRestorationControls
@@ -388,9 +390,8 @@
 		     card's own views brings the card's tab, dropdowns and tables along, a pick of another map's view colors that map alone,
 		     and a click on the card moves the dropdown to the card's view. -->
 		{% if 'equipment' in shown %}
-		<p class="reportTitle orPageBreak">Equipment and upgrade locations</p>
-		<div id="equipmentMap">
-			<div class="orTabs"></div>
+		<div id="equipmentMap" class="orPageBreak">
+			<div class="orTabs"><p class="reportTitle">Equipment and upgrade locations</p></div>
 			<div class="tightContent">
 				<div class="orMap orPadded orNoHeading"></div>
 				<div class="orPadded" id="equipmentExistingBlock"><table id="equipmentExistingTable" class="orTable"></table></div>
@@ -399,9 +400,8 @@
 		</div>
 		{% endif %}
 		{% if 'restoration' in shown %}
-		<p class="reportTitle orPageBreak">Restoration times</p>
-		<div id="restorationMap">
-			<div class="orTabs"></div>
+		<div id="restorationMap" class="orPageBreak">
+			<div class="orTabs"><p class="reportTitle">Restoration times</p></div>
 			<div class="tightContent">
 				<div class="orMap orPadded orNoHeading"></div>
 				<div class="orPadded orMapControls" id="restorationBlock"></div>
@@ -428,9 +428,8 @@
 		     (setUpTabs). The card shows the chosen tab's circuit, the timeline of the recorded outages' customer outage time by
 		     month stacked by cause with its hover box (orHoverBox), hidden when the outages have no dates, and the outages by
 		     cause and by failed component type. -->
-		<p class="reportTitle orPageBreak">Outage timeline</p>
-		<div id="timelineTabs">
-			<div class="orTabs"></div>
+		<div id="timelineTabs" class="orPageBreak">
+			<div class="orTabs"><p class="reportTitle">Outage timeline</p></div>
 			<div class="tightContent">
 				<div id="timelineBlock" class="orHoverHost">
 					<div id="timelineChart"></div>
@@ -450,9 +449,8 @@
 		{% if 'outageLog' in shown %}
 		<!-- Outage log has tabs of its own over its card, which holds the table of the outages that happen on the chosen tab's
 		     circuit. -->
-		<p class="reportTitle">Outage log</p>
 		<div id="outageLogTabs">
-			<div class="orTabs"></div>
+			<div class="orTabs"><p class="reportTitle">Outage log</p></div>
 			<div class="tightContent">
 				<div class="orPadded orNoHeading">
 					<div class="orScroll"><table id="outagesTable" class="orTable"></table></div>
@@ -473,9 +471,8 @@
 		</div>
 		{% endif %}
 		{% if 'zones' in shown %}
-		<p class="reportTitle orPageBreak">Protection zones</p>
-		<div id="zonesMap">
-			<div class="orTabs"></div>
+		<div id="zonesMap" class="orPageBreak">
+			<div class="orTabs"><p class="reportTitle">Protection zones</p></div>
 			<div class="tightContent">
 				<div class="orMap orPadded orNoHeading"></div>
 				<div class="orPadded" id="zonesExistingBlock"><table id="zoneExistingTable" class="orTable"></table></div>
@@ -523,6 +520,9 @@
 			// line, and blank and n/a cells go last either way. A table drawn again keeps its sort.
 			// Every header carries a tooltip saying what its column means, a cell can carry its own tooltip and sort value, and the
 			// None and Total rows stay at the bottom.
+			// Every row carries its first cell's text, such as the Outage ID, as its name (data-key). The tabs find the row at the
+			// top of a scroll box by it on the other tab (setUpTabs), so a tabbed table in a scroll box needs a first column that
+			// names each row once.
 			var orTables = {}, orSorts = {};
 			// How many rows of a table print, and the file with all the rows of a table that can have more, named under the printed table.
 			var PRINTED_ROWS = 25, TABLE_FILES = {avoidedCostTable: 'customer_outage_cost_reductions_by_upgrade.csv', outagesTable: 'existing_vs_upgraded_outages.csv',
@@ -617,9 +617,9 @@
 					// A row that is a list of cells in some
 					// column is a row of the table for each line, its other cells spanning them all.
 					var count = Math.max.apply(null, [1].concat(row.cells.map(function(c) { return Array.isArray(c) ? c.length : 1; })));
-					var trs = [];
+					var trs = [], key = sortValue(row.cells[0], true);
 					for (var k = 0; k < count; k++) {
-						trs.push('<tr class="' + row.rowClass + '">' + row.cells.map(function(c, j) {
+						trs.push('<tr class="' + row.rowClass + '"' + (k === 0 ? ' data-key="' + escapeHtml(key === null ? '' : key) + '"' : '') + '>' + row.cells.map(function(c, j) {
 							if (Array.isArray(c)) { return cellHtml(k < c.length ? c[k] : '', j, 1); }
 							return k === 0 ? cellHtml(c, j, count) : '';
 						}).join('') + '</tr>');
@@ -667,6 +667,17 @@
 			var out = allOutputData;
 			var settings = out['settings'];
 			var stats = out['statistics'];
+			function causeLabel(causes) {
+				// The cause or causes of a cell, joined by " + " or by commas, as the page's tables and the outage timeline's legend and
+				// hover box name them, each in words (the outputs' causeWords, wind, ice and heat for wind_ice_heat) with a capital first
+				// letter, "Vegetation, Wind, ice and heat". A cause whose words have a comma counts as one. The results keep the
+				// causes as they are, and so does a cause inside a sentence.
+				var withComma = Object.values(out['causeWords']).filter(function(words) { return words.indexOf(',') !== -1; });
+				return causes.replace(new RegExp('(' + withComma.concat(['[^,+]+?']).join('|') + ')(, | \\+ |$)', 'g'), function(match, cause, joint) {
+					var words = out['causeWords'][cause] || cause;
+					return words.charAt(0).toUpperCase() + words.slice(1) + joint;
+				});
+			}
 			// A link to one of the files written with the results, by the route every model's raw-files list uses, and in a page of its
 			// own (writeStandalonePage) by the folder's address relative to the page.
 			{% if standalone %}
@@ -928,9 +939,9 @@
 				// its description speak of all of them. The model writes each row's component types (types), the types of one outage
 				// in its components' order and those of many outages each once, and the Total row's blank.
 				function lineCell(value) { return {lines: r.lines.map(value)}; }
-				var outageCells = r.lines ? [lineCell(function(l) { return l.outage_id; }), lineCell(function(l) { return l.cause; }), lineCell(function(l) { return l.components; }),
+				var outageCells = r.lines ? [lineCell(function(l) { return l.outage_id; }), lineCell(function(l) { return causeLabel(l.cause); }), lineCell(function(l) { return l.components; }),
 					lineCell(function(l) { return l.types; }), lineCell(function(l) { return money(l.outage_cost); })] :
-					[r.outage_id, r.causes, r.components, r.types, r.outage_cost === null ? '' : money(r.outage_cost)];
+					[r.outage_id, causeLabel(r.causes), r.components, r.types, r.outage_cost === null ? '' : money(r.outage_cost)];
 				return [upgrade].concat(outageCells, [{text: avoidedText(r), sort: r.avoided}, r.kind === 'total' ? totalText(r) : r.description]);
 			}
 			var avoidedRows = avoidedTable.rows.concat(avoidedTable.none ? [avoidedTable.none] : [], [avoidedTable.total]);
@@ -1225,7 +1236,7 @@
 					{lines: r.parts.map(function(x) { return x.spans.length ? {text: x.location, spans: x.spans} : x.location; })},
 					descriptionText(r),
 					r.lines.map(function(l) { return l.outage_id; }),
-					r.lines.map(function(l) { return l.cause; }),
+					r.lines.map(function(l) { return causeLabel(l.cause); }),
 					r.lines.map(function(l) { return l.components; }),
 					r.lines.map(function(l) { return l.types; })];
 			}
@@ -1446,11 +1457,15 @@
 				if (view.gMapView.zoomTo) { view.gMapView.zoomTo(names); }
 			}
 			function setUpTabs(container, onShow) {
-				// The Existing circuit and Upgraded circuit tabs of a section, a map's, the outage timeline's or the outage log's, in the row of its tabs
-				// (orTabs) over its card, the div.tightContent after it in the div with the section's id (container). Existing circuit
+				// The Existing circuit and Upgraded circuit tabs of a section, a map's, the outage timeline's or the outage log's, in the row of its heading
+				// and tabs (orTabs) over its card, the div.tightContent after it in the div with the section's id (container). Existing circuit
 				// opens first. A click on a tab selects it, and selecting a tab draws the tabs again and calls onShow with the tab's
 				// index and whether the map asked for the tab (fromMap). Returns the function that selects a tab by its index and
 				// fromMap.
+				// The tabs share the place of every table that scrolls in a box in the card, in a div.orScroll or in the block under
+				// the restoration times map, whether both tabs draw into one table or each has its own. The row at the top of the box
+				// is at its top again on the other tab, whatever the heights of the rows there, and the box is as far to the side
+				// (readPlace and setPlace).
 				var tabs = container.querySelector('div.orTabs'), card = container.querySelector('div.tightContent');
 				MAP_TABS.forEach(function(name, i) {
 					var button = document.createElement('button');
@@ -1478,6 +1493,43 @@
 				outline.appendChild(selectedLine);
 				tabs.appendChild(outline);
 				drawOutline(0);
+				// The places the last switch of tabs was to show (wantedPlaces) and the places it came to (shownPlaces), one for each box.
+				var wantedPlaces = [], shownPlaces = [];
+				function scrollBoxes() {
+					// The card's scroll boxes in view, each with the table it shows.
+					return Array.prototype.map.call(card.querySelectorAll('div.orScroll, div.orMapControls'), function(box) {
+						return {box: box, table: Array.prototype.find.call(box.querySelectorAll('table.orTable'), function(t) { return t.tHead && t.offsetParent !== null; })};
+					}).filter(function(b) { return b.table; });
+				}
+				function tableRows(b) {
+					// The names of the table's rows and their tops, with the table's bottom last, and the line where the rows come into
+					// view, the bottom of the header, which stays at the top of its box, all in px on the screen.
+					var trs = Array.prototype.slice.call(b.table.querySelectorAll('tr[data-key]'));
+					return {keys: trs.map(function(tr) { return tr.dataset.key; }),
+						tops: trs.map(function(tr) { return tr.getBoundingClientRect().top; }).concat([b.table.getBoundingClientRect().bottom]),
+						edge: Math.max(b.box.getBoundingClientRect().top, b.table.tHead.rows[0].cells[0].getBoundingClientRect().bottom)};
+				}
+				function readPlace(b) {
+					// Where a box is scrolled to: its offsets, the names of its rows from the one at the top on, and how many px of that
+					// one are out of view. A row with 1 px or less in view is out of view, since a browser rounds the offsets to the
+					// screen's pixels.
+					var rows = tableRows(b), i = 0;
+					while (i < rows.keys.length - 1 && rows.tops[i + 1] <= rows.edge + 1) { i++; }
+					return {left: b.box.scrollLeft, top: b.box.scrollTop, keys: rows.keys.slice(i), hidden: rows.edge - rows.tops[i]};
+				}
+				function setPlace(b, place) {
+					// Scroll a box to a place read on the other tab. A box at its very top stays there. The row at the top is out of
+					// view by as much as it was, as far as its height here allows. When this tab does not have that row, the next of the
+					// other tab's rows that it has comes to the top, and when it has none of them, its last row.
+					b.box.scrollLeft = place.left;
+					if (place.top === 0) { b.box.scrollTop = 0; return; }
+					var rows = tableRows(b), key = place.keys.find(function(k) { return rows.keys.indexOf(k) !== -1; });
+					if (!rows.keys.length) { return; }
+					var i = key === undefined ? rows.keys.length - 1 : rows.keys.indexOf(key);
+					var hidden = key === place.keys[0] ? Math.min(place.hidden, Math.max(0, rows.tops[i + 1] - rows.tops[i] - 2)) : 0;
+					b.box.scrollTop += rows.tops[i] + hidden - rows.edge;
+				}
+				function samePlace(a, b) { return Boolean(a && b) && a.left === b.left && a.top === b.top && a.keys.join('\n') === b.keys.join('\n'); }
 				function drawOutline(shown) {
 					// The shapes are traced around the boxes of the buttons and the card, in CSS px from the drawing's top left corner.
 					// A line runs through the middle of its stroke, half its width in from the button's edge, and each of its curves
@@ -1490,7 +1542,8 @@
 						var box = element.getBoundingClientRect();
 						return {left: box.left - origin.left, right: box.right - origin.left, top: box.top - origin.top};
 					}
-					var edge = card.getBoundingClientRect().top - origin.top, s = edges(tabs.children[shown]), o = edges(tabs.children[1 - shown]);
+					var edge = card.getBoundingClientRect().top - origin.top, buttons = tabs.querySelectorAll('button.orTab');
+					var s = edges(buttons[shown]), o = edges(buttons[1 - shown]);
 					// The other tab stands on the card's top edge, its line running up one side, across the top and down the other.
 					// The path is open, so its fill closes along the card's top edge, where it draws no line.
 					otherTab.setAttribute('d', ['M', o.left + half, edge, 'L', o.left + half, o.top + 8, 'A', corner, corner, 0, 0, 1, o.left + 8, o.top + half,
@@ -1511,12 +1564,22 @@
 					// clicked tab at once.
 					Array.prototype.forEach.call(tabs.querySelectorAll('button.orTab'), function(button, j) { button.classList.toggle('orSelected', j === i); });
 					drawOutline(i);
+					// A box that nobody scrolled or sorted since the last switch keeps the place that switch was to show, not the one it
+					// came to, so switching back and forth ends where it began even when a tab's rows end too early for the place.
+					wantedPlaces = scrollBoxes().map(function(b, j) {
+						var place = readPlace(b);
+						return samePlace(place, shownPlaces[j]) ? wantedPlaces[j] : place;
+					});
 					onShow(i, fromMap);
+					shownPlaces = scrollBoxes().map(function(b, j) {
+						if (wantedPlaces[j]) { setPlace(b, wantedPlaces[j]); }
+						return readPlace(b);
+					});
 				}
 				return select;
 			}
 			function setUpMap(key) {
-				// The div with the map's id holds the row of the map's tabs (setUpTabs) and then its card, whose first block (orMap)
+				// The div with the map's id holds the row of the map's heading and tabs (setUpTabs) and then its card, whose first block (orMap)
 				// holds the box the map is drawn in (orMapSpot). In the restoration times map's card the block of its dropdowns and
 				// outage tables comes after it (restorationBlock). The view written into the map's frame names the map's tabs and the
 				// entries of the restoration views (ENTRY_NAMES), the same on every map. A click on a tab or a change of a dropdown
@@ -1635,7 +1698,7 @@
 						outageTable.classList.toggle('orHidden', outage === null || tab !== shownTab());
 						if (outage === null) { return; }
 						function column(i) { return outage.rows.map(function(row) { return row[i]; }); }
-						var cells = [column(0), column(1), column(2), outage.rows.map(function() { return outage.duration; }), column(3), column(4), outage.totals[tab],
+						var cells = [column(0).map(causeLabel), column(1), column(2), outage.rows.map(function() { return outage.duration; }), column(3), column(4), outage.totals[tab],
 							{lines: tab === 1 ? outage.calculation : outage.existingCalculation, wrap: true},
 							{text: outage.explanations[tab], long: true}].concat(tab === 1 ? [{lines: outage.upgrades}] : []);
 						table(outageTable.id, outageHeaders(tab), [cells], null, null, {sortable: false, map: 'restoration', finds: [outage.find]});
@@ -1683,7 +1746,6 @@
 			// (statistics), each tab's timeline and tables by cause and by failed component type, and the log is drawn from the
 			// outages' results on the tab's circuit. A click on a tab draws its own section again, and each table keeps its sort.
 			var STATISTICS_TABS = ['existing', 'upgraded'], statisticsNames = [out['portfolioNames'][0], upgradedRow ? upgradedRow.circuit : out['portfolioNames'][0]];
-			function causeName(cause) { return out['causeWords'][cause] || cause; }
 			{% if 'timeline' in shown %}
 			// The Outage timeline, a column for each month of the record stacked by cause, a segment for each cause with an outage in
 			// the month, its customer outage time in hours on the tab's circuit, weighted on the Upgraded circuit tab by how often each outage
@@ -1727,7 +1789,7 @@
 				timelineHoverBox.classList.add('orHidden');
 				var series = stats[STATISTICS_TABS[tab]].timeline, range = timelineRange(), drawn = drawnRange(range);
 				var traces = stats.causes.map(function(cause) {
-					return {type: 'bar', name: causeName(cause), x: stats.months, y: series[cause].map(function(minutes) { return minutes === null ? null : minutes / 60; }), hoverinfo: 'skip'};
+					return {type: 'bar', name: causeLabel(cause), x: stats.months, y: series[cause].map(function(minutes) { return minutes === null ? null : minutes / 60; }), hoverinfo: 'skip'};
 				});
 				// The clear columns, each from the bottom of the axis to its top, with a base of their own so that they stand
 				// apart from the stack.
@@ -1745,7 +1807,7 @@
 				});
 				if (!shown.length) { timelineHoverBox.classList.add('orHidden'); return; }
 				shown.sort(function(a, b) { return (b.value - a.value) || (a.i - b.i); });
-				var lines = [TIMELINE_SENTENCES[timelineTab]].concat(shown.map(function(c) { return {color: plotColor('timelineChart', c.i), text: causeName(c.cause) + ' ' + hoursText(c.value)}; }));
+				var lines = [TIMELINE_SENTENCES[timelineTab]].concat(shown.map(function(c) { return {color: plotColor('timelineChart', c.i), text: causeLabel(c.cause) + ' ' + hoursText(c.value)}; }));
 				if (shown.length > 1) { lines.push('Total ' + hoursText(shown.reduce(function(sum, c) { return sum + c.value; }, 0))); }
 				var inLeftHalf = xaxis.d2p(stats.months[k]) <= xaxis._length / 2;
 				timelineHoverBox.classList.toggle('orTimelineAtRight', inLeftHalf);
@@ -1759,7 +1821,7 @@
 					['Customer outage time / yr', false, 'How long customers are without power in these outages in an average year, added up over every customer. Momentary interruptions are left out.']].concat(
 					SHOW_DOLLARS ? [['Customer cost / yr', false, 'What these outages cost the customers in an average year.']] : []),
 					rows.map(function(r) {
-						return [r.category || r.component_type, r.outages, num(r.outages_per_year, 2), hoursCell(r.customer_minutes_per_year)].concat(SHOW_DOLLARS ? [money(r.outage_cost_per_year)] : []);
+						return [r.category ? causeLabel(r.category) : r.component_type, r.outages, num(r.outages_per_year, 2), hoursCell(r.customer_minutes_per_year)].concat(SHOW_DOLLARS ? [money(r.outage_cost_per_year)] : []);
 					}), null, null);
 			}
 			function renderTimelineSection(tab) {
@@ -1802,8 +1864,7 @@
 					settings.islands ? [['Loads carried by ' + NAMES.island, true, 'The loads ' + NAMES.anIsland + ' powers through the outage. They lose power only for the moment it takes over.']] : []),
 					out['outages'].filter(function(e) { return e.results[name].weight > 0; }).map(function(e) {
 						var r = e.results[name];
-						// A cause in words (the outputs' causeWords), wind, ice and heat for wind_ice_heat.
-						return [e.outage_id, e.cause.split(' + ').map(causeName).join(' + '), e.start, e.end, {text: e.duration, sort: e.minutes}, e.element, e.component_type, num(r.weight, 4),
+						return [e.outage_id, causeLabel(e.cause), e.start, e.end, {text: e.duration, sort: e.minutes}, e.element, e.component_type, num(r.weight, 4),
 							r.device, num(r.customers, 0), num(r.momentary_customers, 0), hoursCell(r.customer_minutes),
 							{text: r.outage_time_explanation, long: true}].concat(SHOW_DOLLARS ? [money(r.customer_cost_per_year), money(r.utility_cost_per_year)] : [],
 							[namesCell(r.loads_out)], settings.islands ? [namesCell(r.loads_carried_by_island)] : []);

@@ -471,7 +471,7 @@ The metrics of every year are together in `existing_vs_upgraded_indices_by_year.
 
 ### Outage timeline
 
-Two tabs show each circuit's outages, a timeline of a record's customer outage time a month by cause and the tables Outages by cause and Outages by failed component type. Outages from failure rates have no dates, so the section then has the two tables alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, and the results files keep the files' words.
+Two tabs show each circuit's outages, a timeline of a record's customer outage time a month by cause and the tables Outages by cause and Outages by failed component type. Outages from failure rates have no dates, so the section then has the two tables alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, with a capital first letter in its tables and in the timeline's legend and hover box, and the results files keep the files' words.
 
 ### Outage log
 
@@ -479,7 +479,7 @@ The log has two tabs of its own and a row for each outage that happens on the ta
 
 Outage time explanation is the column of the table under the restoration times map (above), here for every outage, those of failure rates too.
 
-The log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways.
+The log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways. A switch of tabs keeps the outage at the top of the box, the place to the side and the sort. When the other tab does not have that outage, the next one it has comes to the top.
 
 ### New backup generators
 
