@@ -3794,7 +3794,11 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # switched on at equal minutes. A load that waits for the repair in one case reads until repair however short its time,
     # and a load switched back on in one case and momentary in the others reads until switched on below the threshold.
     assert model.restorationWords(5.0, {'momentary': 1.0}, 5.0) == ('5 min or less', (5.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 0.5) == ('30 s or less', (0.5, 0, 0.0))
-    assert model.restorationWords(0.2, {'momentary': 1.0}, 1.0) == ('60 s or less', (1.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 2.5) == ('3 min or less', (3.0, 0, 0.0))
+    assert model.restorationWords(0.2, {'momentary': 1.0}, 1.0) == ('1 min or less', (1.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 2.5) == ('150 s or less', (2.5, 0, 0.0))
+    # The threshold reads exactly, where every other time is rounded.
+    assert [model.thresholdWords(m) for m in (5.0, 1.0, 0.0, 60.0, 200 / 60, 3.33, 0.5, 59.5)] == ['5 min', '1 min', '0 min', '60 min', '200 s', '199.8 s', '30 s', '3,570 s'] and model.timeWords(200 / 60) == '3 min'
+    exact = model.restorationWords(2.0, {'momentary': 1.0}, 200 / 60)
+    assert exact[0] == '200 s or less' and model.restorationWords(3.0, {'switched': 1.0}, 200 / 60)[1] < exact[1] < model.restorationWords(4.0, {'switched': 1.0}, 200 / 60)[1]
     assert model.restorationWords(240.0, {'repair': 1.0}, 5.0) == ('Out 4.0 h, until repair', (240.0, 2, 0.0)) and model.restorationWords(59.6, {'switched': 1.0}, 5.0) == ('Out 60 min, until switched on', (60.0, 1, 0.0))
     assert model.restorationWords(0.5, {'switched': 0.1, 'momentary': 0.9}, 5.0) == ('Out 30 s, until switched on', (0.5, 1, 0.0)) and model.restorationWords(1.0, {'repair': 0.2, 'switched': 0.8}, 5.0) == ('Out 60 s, until repair', (1.0, 2, 0.0))
     assert model.restorationWords(60.0, {'repair': 1.0}, 5.0)[1] > model.restorationWords(60.0, {'switched': 1.0}, 5.0)[1] > model.restorationWords(60.0, {'momentary': 1.0}, 60.0)[1]
@@ -5093,11 +5097,11 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert len(withGenerators['generatorLoads']) == 1 and withGenerators['restorationMap'] == ['A.', 'B.']
     lines = model.noteLines(withGenerators)
     assert lines[0] == 'NPV chart. ' + withGenerators['npvChart'][0] and lines[-2:] == ['Bill of materials table. ' + note for note in withGenerators['billOfMaterials']]
-    assert lines[-12:-9] == ['Outage log table. ' + note for note in withGenerators['outages']] and len(lines) == sum(len(notes) for notes in withGenerators.values())
-    assert lines[-14:-12] == ['Outage timeline chart. ' + withGenerators['timeline'][0], 'Outages by cause and Outages by failed component type tables. ' + withGenerators['statistics'][0]]
+    assert lines[-14:-9] == ['Outage log table. ' + note for note in withGenerators['outages']] and len(lines) == sum(len(notes) for notes in withGenerators.values())
+    assert lines[-16:-14] == ['Outage timeline chart. ' + withGenerators['timeline'][0], 'Outages by cause and Outages by failed component type tables. ' + withGenerators['statistics'][0]]
     assert lines[-9] == 'Generator-supported loads table. ' + withGenerators['generatorLoads'][0]
     ratesNotes = model.methodsNotes(model.readInputs({**model.defaultInputs(), 'outageSource': 'rates'}), {'momentaryMinutes': 5.0}, 0.07)
-    assert ratesNotes['timeline'] == [] and len(ratesNotes['outages']) == 4 and ratesNotes['outages'][1].startswith('An underground failure that happens only once its span is undergrounded')
+    assert ratesNotes['timeline'] == [] and len(ratesNotes['outages']) == 6 and ratesNotes['outages'][1].startswith('An underground failure that happens only once its span is undergrounded')
     assert ['Restoration times map. A.', 'Restoration times map. B.'] == [line for line in lines if line.startswith('Restoration times map. ')]
     _raises('not as NOTE_NAMES keys them', model.noteLines, {key: notes for key, notes in withGenerators.items() if key != 'outages'})
     # A time that stands alone reads by one rule, at most 60 s in whole seconds, then at most 120 min in whole minutes, and
@@ -5114,7 +5118,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert tips['momentary'] == 'What interruptions up to the Momentary Threshold (5 min in this run) cost the customers a year.'
     assert tips['materials'] == 'The parts for each component that fails in a sustained outage, priced by the Materials per Repair of its type.'
     oneMinute = model.costTooltips(model.readInputs({**model.defaultInputs(), 'momentaryMinutes': '1'}))
-    assert '(60 s in this run)' in oneMinute['sustained'] and '(60 s in this run)' in oneMinute['momentary'] and all(oneMinute[key] == tips[key] for key in list(tips)[2:])
+    assert '(1 min in this run)' in oneMinute['sustained'] and '(1 min in this run)' in oneMinute['momentary'] and all(oneMinute[key] == tips[key] for key in list(tips)[2:])
     npvTips = model.npvTooltips(model.readInputs(model.defaultInputs()))
     assert list(npvTips) == ['customer', 'utility'] and all(list(texts) == ['avoided', 'analysisPeriodCosts', 'npv'] for texts in npvTips.values())
     assert npvTips['customer']['avoided'] == 'The customers\' outage costs that the circuit upgrades avoid over 20 years, in today\'s dollars. Negative when the costs rise.'
@@ -5248,6 +5252,59 @@ def _prepared(name, files=None, circuit=None):
     return loc
 
 
+# The restoration times map's note on its table's explanations, with a record of outages.
+EXPLANATION_NOTE = 'Outage time explanation in the table under the map says why the outage went as it did on the tab\'s circuit, as in the Outage log.'
+
+
+def _explanationsAgree(data):
+    ''' The Outage time explanation of every outage of a run on each circuit against the numbers the run reports, read from the
+	text alone. It names the device that clears the fault, its loads without power for longer than the Momentary Threshold are
+	the customers out, the loads an island carries through the outage are the ones that loads_carried_by_island lists, an island
+	that gives no cover carries none of its loads, and the outage happens less often exactly when the text says so. The counts of
+	an outage that can go more than one way are weighed by the ways' shares. Returns how many explanations it checked. '''
+    word = lambda text: 1 if text == 'its load' else int(re.search(r'[\d,]+', text).group().replace(',', ''))
+    lasting = re.compile(r'([\d,]+) (?:other )?loads?(?: \([^)]*\))? (?:(?:is|are) out until the repair|(?:comes? back after|(?:is|are) out for) ([\d.,]+) (s|min|h))')
+    # A load that switching brings back within the Momentary Threshold is no customer out.
+    long = lambda time, unit: not unit or float(time.replace(',', '')) * {'s': 1 / 60, 'min': 1, 'h': 60}[unit] > data['settings']['momentaryMinutes']
+    own = r'(its load|its [\d,]+ loads|[\d,]+ of its [\d,]+ loads)'
+    islands = {row['island_name'] for row in data['islandLoads']}
+    existing, checked = data['portfolioNames'][0], 0
+    for outage in data['outages']:
+        for name in data['portfolioNames']:
+            row = outage['results'][name]
+            text, before = row['outage_time_explanation'], outage['results'][existing]['weight']
+            what = (outage['outage_id'], name, text)
+            assert text and not re.search(r'OpenDSS|IEEE|ANSI|NFPA| = | x |None|nan\b|  ', text), what
+            checked += 1
+            lessOften = 'as often as before' in text or 'no longer happens' in text
+            assert lessOften == (row['weight'] < before) or abs(row['weight'] - before) <= 1e-4, what
+            if 'no longer happens' in text or 'so the outage does not happen.' in text:
+                assert row['weight'] == 0, what
+                continue
+            assert all('he source ' in text if device == 'source' else device in text for device in row['device'].split(', ') if device), what
+            ways = [(float(share) / 100, way) for share, way in re.findall(r'In ([\d.e-]+)% of the cases: (.*?)(?= In [\d.e-]+% of the cases:|$)', text)] or [(1.0, text)]
+            # A generator or an island whose hours depend on when an outage without a date starts has no one count.
+            if 'the outage can start in' in text or 'by the hour the outage starts in' in text or 'ways make up' in text or re.search(r'generators at [^.]* more ', text):
+                continue
+            out = 0.0
+            for share, way in ways:
+                out += share * sum(int(n.replace(',', '')) for n, time, unit in lasting.findall(way) if long(time, unit))
+                failed = re.search(r'(Load .*?) failed and (?:is|are) out until', way)
+                out += share * (len(re.findall(r'load ', failed.group(1), re.I)) if failed else 0)
+                for sentence in re.findall(r'(?:[^.]|\.(?=\d))+\.', way):
+                    ranOut = re.search(rf'(?:carries|gives) {own} .*runs out', sentence)
+                    many = re.search(r'Each of the generators at (.*?) (?:carries|gives)', sentence)
+                    out += share * (word(ranOut.group(1)) * (len(re.split(', | and ', many.group(1))) if many else 1) if ranOut else 0)
+            assert abs(out - row['customers']) <= 5e-3 * max(1, out if len(ways) > 1 else 0), (out, row['customers'], what)
+            if islands and len(ways) == 1:
+                carried = [load for load in row['loads_carried_by_island'].split(', ') if load]
+                said = re.findall(rf'([\w-]+) carries {own} (?:for the whole outage|until switching|after a 10-second takeover, but not)', text)
+                assert sum(word(count) for island, count in said if island in islands) == len(carried), what
+                for island in re.findall(r'([\w-]+) gives no cover, because', text):
+                    assert not {r['load_name'] for r in data['islandLoads'] if r['island_name'] == island} & set(carried), what
+    return checked
+
+
 def _run(loc, inputs=None, keep=False, cleared=('customers',)):
     ''' Run the model in loc through the framework, with inputs ({key: value}) set first, and return its allOutputData. The
 	Budget is blank unless inputs give one, since the tests run with no limit unless they test the Budget. The file inputs
@@ -5268,7 +5325,10 @@ def _run(loc, inputs=None, keep=False, cleared=('customers',)):
     finally:
         framework.KEEP_RUNTIME_FILE_DIRECTORY = saved
     assert not os.path.isfile(pJoin(loc, 'stderr.txt')), open(pJoin(loc, 'stderr.txt')).read()
-    return json.loads(Path(loc, 'allOutputData.json').read_text())
+    data = json.loads(Path(loc, 'allOutputData.json').read_text())
+    # Every full run's explanations agree with its numbers, on both circuits.
+    assert _explanationsAgree(data) == len(data['outages']) * len(data['portfolioNames'])
+    return data
 
 
 def _record(name):
@@ -5490,7 +5550,7 @@ def _testDefaultModelUpgradeRuns():
     assert outData['mapColumns'][model.RESTORATION_EXISTING_FILE] == outData['mapColumns'][model.RESTORATION_UPGRADED_FILE] == list(restoration[model.RESTORATION_EXISTING_FILE].columns)
     assert [(v['index'], v['column']) for v in restorationViews['indices']] == list(zip(['SAIDI', 'SAIFI', 'CAIDI', 'MAIFI_E'], indexColumns)) and [o['id'] for o in restorationViews['outages']] == order
     assert set(restorationViews) == {'tabs', 'indices', 'outages'} and all(set(view) == {'index', 'column'} for view in restorationViews['indices'])
-    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'duration', 'existingCalculation', 'calculation', 'upgrades'} for view in restorationViews['outages'])
+    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'duration', 'existingCalculation', 'calculation', 'explanations', 'upgrades'} for view in restorationViews['outages'])
     record = pd.read_csv(bundledFile(model.TEST_OUTAGES), dtype=str)
     assert [row for o in restorationViews['outages'] for row in o['rows']] == [[model.causeWords(r.cause), str(pd.Timestamp(r.outage_start)), str(pd.Timestamp(r.outage_end)), r.component_name, r.component_type]
         for r in record.itertuples()]
@@ -5532,7 +5592,7 @@ def _testDefaultModelUpgradeRuns():
     notes = _notes(modelLoc)
     assert notes['restorationMap'] == ['The map colors each load by its time out in the outage chosen in its outage dropdown, its actual time on the Existing circuit tab and its weighted '
         'time on the Upgraded circuit tab, or by its reliability index a year over all outages on the circuit as uploaded and on the upgraded circuit.',
-        'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.'] + frequency
+        'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.', EXPLANATION_NOTE] + frequency
     # The methods log's line on how the times are computed follows the line on line work, and names outage 1, the first the
     # upgrades make less frequent, with the longest time a load is out in it and that time weighted, both in whole minutes.
     lineWork = next(i for i, line in enumerate(outMethods) if line.startswith('Line work and animal guards address'))
@@ -5893,9 +5953,10 @@ def _testDefaultModelUpgradeRuns():
     assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month\'s bar stacks the customer outage time of the recorded outages of each cause in the month')
     assert 'The Upgraded circuit tab shows the circuit with the circuit upgrades in place, an outage\'s customer outage time when it happens there times how often' in notes['timeline'][0]
     assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('Each tab\'s outages by cause and by failed component type (of each outage\'s first component)')
-    assert len(notes['outages']) == 3 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
-    assert notes['outages'][1] == 'Loads out names the loads the outage interrupts on the tab\'s circuit, momentary interruptions included.'
-    assert notes['outages'][2] == 'The numbers of every outage on the existing circuit and on the upgraded circuit are in existing_vs_upgraded_outages.csv.'
+    assert len(notes['outages']) == 5 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
+    assert notes['outages'][1].startswith('Outage time explanation says why') and notes['outages'][2].startswith('In Outage time explanation an island or a generator')
+    assert notes['outages'][3] == 'Loads out names the loads the outage interrupts on the tab\'s circuit, momentary interruptions included.'
+    assert notes['outages'][4] == 'The numbers of every outage on the existing circuit and on the upgraded circuit are in existing_vs_upgraded_outages.csv.'
     assert len(notes['billOfMaterials']) == 2 and notes['billOfMaterials'][0].startswith('Every upgrade row of the circuit upgrades, the custom user upgrades\' first')
     npvNotes = notes['npvChart']
     # They name each column by its name in the legend, as "avoided outage cost", without the Analysis Period, which the
@@ -5984,7 +6045,7 @@ def _testDefaultModelUpgradeRuns():
     assert all(abs(byOutage[k] - changes[k]) < 0.05 for k in changes), (byOutage, changes)
     firstOutage = next(e for e in outData['outages'] if e['outage_id'] == '1')['results']['Existing circuit']
     assert firstOutage['weight'] == 0.3333 and abs(firstOutage['customer_cost_per_year'] - firstOutage['customer_cost'] / 3) < 0.01, firstOutage
-    assert pd.read_csv(pJoin(modelLoc, 'existing_vs_upgraded_outages.csv'), nrows=0).columns.tolist()[-3:] == ['customer_cost_per_year', 'utility_cost_per_year', 'loads_out']
+    assert pd.read_csv(pJoin(modelLoc, 'existing_vs_upgraded_outages.csv'), nrows=0).columns.tolist()[-3:] == ['utility_cost_per_year', 'loads_out', 'outage_time_explanation']
     _timesInSeconds(modelLoc, outData)
     assert notes['equipmentUpgraded'] == ['A new tie\'s length is 1.3 times the straight map distance between its two buses, because new tie lines are constructed along roads.']
     assert notes['equipmentExisting'][0].startswith('The model assumes a fuse cutout on the primary of every service transformer') and 'There are 194 in this circuit.' in notes['equipmentExisting'][0]
@@ -6172,7 +6233,7 @@ def _testDefaultModelUpgradeRuns():
     upgradedFileMap = pd.read_csv(Path(defaultLoc, model.RESTORATION_UPGRADED_FILE), index_col='name')
     defaultOutages = defaultData['maps']['restoration']['outages']
     assert list(upgradedFileMap.columns) == [column for _, column, _ in model.RESTORATION_INDICES.values()] + [f'Outage {e} (time out)' for e in '1234'] and [o['id'] for o in defaultOutages] == list('1234')
-    assert defaultLogNotes['restorationMap'][2:] == ['On the upgraded circuit outage 1 happens 75% as often as before.']
+    assert defaultLogNotes['restorationMap'][3:] == ['On the upgraded circuit outage 1 happens 75% as often as before.']
     assert defaultOutages[2]['rows'] == [['wind, ice and heat', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'l_2026_2027', 'overhead_line'],
         ['wind, ice and heat', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'l_2027_2032', 'overhead_line']]
     # A click on outage 3's table finds both of its failed lines and the buses at their ends, each once.
@@ -6253,19 +6314,19 @@ def _testDefaultModelUpgradeRuns():
     assert not any(w.startswith('The Budget of') for w in _logged(cappedLoc)['warning']) and [line for line in cappedMethods if line.startswith('With the Budget of')] == ['With the Budget of $250,000 '
         'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2 and custom user upgrade 1. '
         'Their rounds are the rows of step 0 of log_greedy_upgrades_search.csv, each trial with its benefit/cost and whether it went in, and each one that did not fit.']
-    # The default run's methods log ends in the 41 lines of the notes on the page's charts and tables, each opening with the
+    # The default run's methods log ends in the 44 lines of the notes on the page's charts and tables, each opening with the
     # name of its chart or table, in the page's order, the Cost reduction by upgrade table's among them saying
     # that the custom user upgrades went in the best benefit/cost first, and the restoration times map's last one on outage 1,
     # which the trim makes happen less often. Its warnings log holds its 5 warnings in its one column, the count the page's
     # line at the top gives.
     cappedNotes = _notes(cappedLoc)
-    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 2, 7, 1, 1, 3, 3, 1, 1, 3, 1, 2, 4, 2] and cappedMethods[-41:] == model.noteLines(cappedNotes), cappedMethods[-41:]
+    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 2, 7, 1, 1, 4, 3, 1, 1, 5, 1, 2, 4, 2] and cappedMethods[-44:] == model.noteLines(cappedNotes), cappedMethods[-44:]
     assert model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[True]) in cappedNotes['avoidedCosts'] and any(note.startswith('The custom user upgrades are installed whatever their benefit/cost, the best '
         'benefit/cost first while one still fits the Budget.') for note in cappedNotes['avoidedCosts'])
-    assert cappedMethods[-41].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    assert cappedMethods[-44].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
     # The Cost reduction by upgrade chart's lines come before its table's and say that the steps run by size and the credit by turn.
-    assert cappedMethods[-31].startswith('Cost reduction by upgrade chart. The first bar is what outages cost customers a year on the existing circuit') and cappedMethods[-30].startswith(
-        'Cost reduction by upgrade chart. The steps are sorted by size') and cappedMethods[-29].startswith('Cost reduction by upgrade table. ')
+    assert cappedMethods[-34].startswith('Cost reduction by upgrade chart. The first bar is what outages cost customers a year on the existing circuit') and cappedMethods[-33].startswith(
+        'Cost reduction by upgrade chart. The steps are sorted by size') and cappedMethods[-32].startswith('Cost reduction by upgrade table. ')
     assert cappedNotes['restorationMap'][-1] == 'On the upgraded circuit outage 1 happens 75% as often as before.' and cappedMethods[-2].startswith('Bill of materials table. Every upgrade row') and cappedMethods[-1].startswith('Bill of materials table. The column "Up-front cost at 7%')
     assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 5 and 'warnings' not in cappedData and 'notes' not in cappedData
     # The restoration times map of the default run. Outage 1 keeps 135 loads out 296 min until the repair on the existing
@@ -6368,10 +6429,10 @@ def _testDefaultModelUpgradeRuns():
     ratesColoring = json.loads(Path(ratesLoc, model.RUNTIME_DIR, 'color.omd').read_text())['attachments']['coloringFiles']
     assert not any(line.startswith('The restoration times map shows one outage at a time.') for line in ratesMethods) and all(
         ratesColoring[name]['columnLabels'] == {} and 'specialValues' not in ratesColoring[name] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
-    # Its methods log ends in the 33 lines of its notes in the page's order, the reclosing note of failure rates, the None
+    # Its methods log ends in the 36 lines of its notes in the page's order, the reclosing note of failure rates, the None
     # row's note and the Outage log's note on underground failures among them, and none on a tie the model generated, on the
     # Cost reduction by upgrade chart or generator-supported loads, since nothing is proposed, or on the outage timeline, which failure rates do not have.
-    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 0, 6, 1, 0, 2, 2, 0, 1, 4, 0, 2, 4, 2] and ratesMethods[-34:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
+    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 0, 6, 1, 0, 2, 2, 0, 1, 6, 0, 2, 4, 2] and ratesMethods[-36:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
     assert any(note.startswith('With failure rates, each input_failureRates.csv row\'s share_of_failures_cleared_by_reclosing') for note in ratesNotes['avoidedCosts'])
     assert any(note.startswith('The None row lists the outages') for note in ratesNotes['avoidedCosts'])
     assert (ratesMap.iloc[:, 1:4] != '').all().all() and (ratesMap['MAIFI_E (momentary events a year)'] == '').all() and set(ratesMap['SAIFI (interruptions a year)']) == {'0.00'}
@@ -6755,7 +6816,7 @@ def _testCombinedRuns():
     # the methods log's last line on the map says so. The Upgrades lines of outage 2 hold the tests' tie, its name after its
     # type, and the remote control of each switch it has, each at its place.
     upgradedFileMap = pd.read_csv(Path(defaultLoc, model.RESTORATION_UPGRADED_FILE), index_col='name')
-    assert list(upgradedFileMap.columns[4:]) == [f'Outage {e} (time out)' for e in '1234'] and defaultLogNotes['restorationMap'][2:] == [
+    assert list(upgradedFileMap.columns[4:]) == [f'Outage {e} (time out)' for e in '1234'] and defaultLogNotes['restorationMap'][3:] == [
         'On the upgraded circuit outage 1 happens 75% as often as before.']
     tieLines = [line for line in defaultData['maps']['restoration']['outages'][1]['upgrades'] if 'custom user upgrade 1' in line or line.startswith('Remote control')]
     assert tieLines[0] == 'Tie (custom user upgrade 1) at bus2026 to bus3001' and 'Remote control at a switch at cb_202' in tieLines, tieLines
@@ -7228,6 +7289,153 @@ def _testRecordResults(workDir):
     assert set(files[model.RECORD_LOADS_FILE]['circuit']) == {'Existing circuit'}
 
 
+def _testExplanations(feeder, tied, customers, costs, workDir):
+    ''' The outage time explanations (Explainer), every sentence of each on small cases, each reason of the closed list for an
+	island, a generator and a tie that does nothing among them. '''
+    def explained(evaluator, portfolio, options, reasons=None):
+        ''' {outage id: its explanation} on the existing circuit and with the portfolio. '''
+        existing, result = evaluator.existingResult(), evaluator.evaluate(portfolio, details=True)
+        before = {key: value for key, value in result.totals.items()}
+        saved = pd.DataFrame(0.0, index=[e.id for e in evaluator.outages], columns=range(len(options)))
+        texts = [model.Explainer(evaluator, existing, existing).texts(), model.Explainer(evaluator, result, existing, options, reasons or [{} for _ in options], saved).texts()]
+        # The explanations record why, and change no number, on a simulation of their own whose ways are the Result's.
+        assert result.totals == before and all(group.ways is None for r in (existing, result) for group in r.groups or ())
+        for r in (existing, result):
+            for group, ways in evaluator.explained(r):
+                for outageId in group:
+                    assert abs(sum(way['probability'] for way in ways if any(e.id == outageId for e in way['outages'])) - r.outageRows.at[outageId, 'weight']) < 1e-9
+                assert all(set(way['statuses'][e.id].story['back']) == set(way['statuses'][e.id].minutes) for way in ways for e in way['outages'])
+        return texts
+    # The islands of the small circuit, whose engine reaches the loads below the failed component alone.
+    def islands(outages, **kwargs):
+        evaluator, result, sets = _islandEvaluator(outages, workDir, **kwargs)
+        return explained(evaluator, model.UpgradeSet('Upgraded circuit', [m for option in sets for m in option.upgrades]), sets)
+    main, day = 'line.l_main', '2023-03-05 10:30'
+    below = 'Only the loads below l_main lose power, since Outage Extent is on downstream only. '
+    lose, outside = 'All 4 loads lose power. ', '1 load (load_out) is out until the repair. '
+    alone, carried = islands([('1', main, day, 120)])
+    assert alone == {'1': below + 'All 4 loads are out until the repair.'}, alone
+    whole = 'Island MG carries its 2 loads for the whole outage after a 10-second takeover. Island Deep carries its load for the whole outage after a 10-second takeover.'
+    assert carried == {'1': below + lose + outside + whole}, carried
+    # The failed component is inside the island, whose inner island still carries its own load.
+    assert islands([('1', 'line.l_in', day, 60)])[1]['1'].endswith('2 loads lose power. 1 load (load_soft) is out until the repair. Island MG gives no cover, because l_in is inside it. '
+        'Island Deep carries its load for the whole outage after a 10-second takeover.')
+    assert 'Island MG carries 1 of its 2 loads for the whole outage after a 10-second takeover. Island MG gives load load_soft no cover, because the load itself failed.' in islands(
+        [('1', ['load_soft', main], day, 60)])[1]['1']
+    # The outage is not longer than the Momentary Threshold.
+    assert islands([('1', main, day, 200 / 60)])[1]['1'] == below + ('All 4 loads lose power for 3 min. Island MG does not act, because the outage is not longer than the Momentary Threshold of 200 s. '
+        'Island Deep does not act, because the outage is not longer than the Momentary Threshold of 200 s.')
+    # Its hours run out, after two hours or at once.
+    assert 'Island MG carries its 2 loads for 120 min after a 10-second takeover and then runs out, so they are out until the repair.' in islands([('1', main, day, 300)])[1]['1']
+    assert 'Island Deep gives its load no cover, because it runs out within its 10-second takeover, so it is out until the repair.' in islands([('1', main, day, 120)], hours=_islandHours(['MG', 'Deep'], 0))[1]['1']
+    # The load is shed.
+    shed = islands([('1', main, day, 120)], critical='load_crit', shedding=True)[1]['1']
+    assert shed == below + lose + ('3 loads are out until the repair. Island MG carries its load for the whole outage after a 10-second takeover. Island MG sheds 1 load (load_soft), which is not '
+        'critical, so it stays out. Island Deep sheds 1 load (load_deep), which is not critical, so it stays out.'), shed
+    # Its hours are shared with an outage that touches this one, and a load two overlapping outages put out counts once.
+    nine = _islandHours(['MG', 'Deep'], changes={('MG', '2023-03-05 12:00'): 9, ('MG', '2023-03-05 13:00'): 9})
+    shared = islands([('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150)], hours=nine)[1]
+    assert whole in shared['1'] and ('Island MG carries its 2 loads for 20 min after a 10-second takeover and then runs out, so they are out until the repair. Island MG shares its hours with outage 1, '
+        'which started first, so this outage has only what was left of them.') in shared['2'], shared
+    overlap = islands([('1', main, day, 300), ('2', 'line.sw_mg', '2023-03-05 13:50', 300)], hours=nine)[0]
+    assert overlap['1'].endswith('All 4 loads are out until the repair. 3 loads stay out longer because of outage 2, which overlaps this one.')
+    assert overlap['2'].endswith('Outage 1, which overlaps this one, put all 3 loads out first, so their time without power counts there.'), overlap
+    bridged = islands([('1', main, day, 100), ('2', 'line.l_in', '2023-03-05 12:00', 60), ('3', main, '2023-03-05 12:20', 200)], hours=nine)[1]
+    assert 'Island MG carries 1 of its 2 loads after a 10-second takeover, but not during outage 2, because l_in, which fails in it, is inside it.' in bridged['1'], bridged['1']
+    # An outage without a date tries the hours it can start in.
+    hours = 'MG,Deep\n' + ''.join('1,1\n' if k // 365 % 2 else '10,1\n' for k in range(8760))
+    undated = islands([('1', main, None, 120)], hours=hours)[1]['1']
+    assert 'Island MG carries its 2 loads after a 10-second takeover, for the whole outage in 50% of the hours the outage can start in and for 60 min in the others. Once it runs out, they are out until the repair.' in undated
+    # iowa240 with the tests' protection.
+    def told(engine, outages, *upgrades, reasons=None):
+        portfolio = _portfolio('Upgraded circuit', *upgrades)
+        texts = explained(model.Evaluator(feeder, customers, model.OutageSet(outages), engine, costs, settings={'momentaryMinutes': 5.0}), portfolio, [portfolio] if upgrades else [], reasons)
+        return texts[1] if upgrades else texts[0]
+    outage = lambda i, failed, minutes, source='test', cause='wind_ice_heat', **kwargs: model.Outage(i, failed, minutes, cause, 1.0, source, **kwargs)
+    zones, first = model.ZoneExtent(feeder, 60.0), outage('2', 'line.l_2003_2004', 300)
+    clears = 'The breaker at cb_201 clears the fault, since it is the nearest protective device above l_2003_2004. '
+    assert told(zones, [first, outage('s', 'transformer.sub_xfmr', 300), outage('m', 'transformer.sub_xfmr', 1), outage('l', 'load_1003', 90), outage('w', 'transformer.t_3052', 300)]) == {
+        '2': clears + '44 loads are out until the repair.',
+        's': 'The source clears the fault, since no protective device lies between sub_xfmr and the source. All 194 loads are out until the repair.',
+        'm': 'The source clears the temporary fault, since no breaker or recloser lies between sub_xfmr and the source. All 194 loads lose power for 60 s.',
+        'l': 'Load load_1003 failed and is out until the repair.', 'w': 'The fuse of service transformer t_3052 clears the fault, since it protects the failed component itself. 1 load (load_3052) is out until the repair.'}
+    # A tie restores a section, by crew and by remote control.
+    tie = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, feeder, 'a tie', buses=('bus2026', 'bus3001'), lengthFt=1000)
+    remote = (model.TieRemoteControl('t', 'automation', None, 1, 0, 15, 0, feeder, 'remote control', tieKey=tie.key(), buses=tie.vertices, minutes=2.0),
+        model.Automation('t', 'automation', 'line.cb_202', 1, 0, 15, 0, feeder, 'remote control', minutes=2.0))
+    seven = '44 loads lose power. 7 loads are out until the repair. '
+    assert told(zones, [first], tie) == {'2': clears + seven + '37 loads come back after 120 min through the tie bus2026 to bus3001, once a crew opens the switch at cb_202 and closes the tie.'}
+    assert told(zones, [first], tie, *remote) == {'2': clears + seven + '37 loads come back after 4 min through the tie bus2026 to bus3001, once the switch at cb_202 opens and the tie closes, both by remote control.'}
+    # The section draws more than the tie's spare capacity, the power flow passes a limit, and no switch isolates the tie's end.
+    refused = clears + '44 loads are out until the repair. The tie bus2026 to bus3001 cannot pick up the 37 loads below cb_202, because '
+    assert told(model.ZoneExtent(feeder, 60.0, tieSpareKw=10), [first], tie)['2'] == refused + 'they draw 279 kW at peak, and 2 times that when they come back after a long outage, more than its 10 kW of spare capacity.'
+    check = refused + 'the power-flow check fails. With the loads drawing 2 times their usual power after a long outage, '
+    assert told(model.PowerFlowExtent(feeder, workDir, 60.0, maxLoadingPct=1.0), [first], tie)['2'] == check + 'transformer t_2040 would carry 38% of its emergency rating, over the Maximum Loading of 1%.'
+    longTie = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, feeder, 'a tie 100 miles long', buses=('bus2026', 'bus3001'), lengthFt=528000)
+    low = told(model.PowerFlowExtent(feeder, workDir, 60.0, minRestoredPu=0.99), [first], longTie)['2']
+    assert low.startswith(check + 'bus ') and low.endswith(' pu, under the Minimum Restored Voltage of 0.99 pu.'), low
+    limits = model.Explainer(model.Evaluator(feeder, customers, model.OutageSet([first]), zones, costs), model.Result(_portfolio('none')), None)
+    assert (limits.limitWords('settle'), limits.limitWords('dead', 'bus1')) == ('the voltages do not settle', 'bus bus1 would get no power')
+    assert told(zones, [outage('3', 'line.cb_203', 300)], tie)['3'].endswith('17 loads come back after 60 min, once a crew opens the switch at cb_203. The tie bus2026 to bus3001 restores nothing, because no '
+        'switch isolates bus2026 from the fault.')
+    # The switching takes as long as the repair or longer, on the new tie and on one of the circuit's own, whose existing circuit says so too.
+    late = '{} cannot bring the 37 loads below cb_202 back sooner, because switching to it would take 120 min and the repair is done by then.'
+    assert all(told(zones, [outage('3', 'line.l_2003_2004', minutes)], tie)['3'] == clears + '44 loads are out until the repair. ' + late.format('The tie bus2026 to bus3001') for minutes in (90, 120))
+    ownTie = model.Evaluator(tied, model.Customers(tied, None), model.OutageSet([outage('3', 'line.l_2003_2004', 90)]), model.ZoneExtent(tied, 60.0), costs, settings={'momentaryMinutes': 5.0})
+    assert model.Explainer(ownTie, ownTie.existingResult(), ownTie.existingResult()).texts()['3'].endswith('. ' + late.format('The tie tie_2026_3001'))
+    # The outage takes out the tie's other end too, which its end beside the other fault does not repeat.
+    both = told(zones, [outage('4', ['line.l_2003_2004', 'line.l_3030_3035'], 300)], tie)['4']
+    assert both.endswith('until the repair. The tie bus2026 to bus3001 cannot pick up the 37 loads below cb_202, because the outage takes out its other end, bus3001, too.') and both.count('The tie') == 1, both
+    # The section would trip a recloser of the circuit's own beyond the tie, by its phase pickup when it comes back cold and by its
+    # ground pickup when it comes back in 4 minutes.
+    own = model.Feeder(feeder.tree + [{'!CMD': 'new', 'object': 'recloser.r101', 'monitoredobj': 'line.cb_101', 'monitoredterm': '1', 'phasetrip': '40', 'groundtrip': '5', 'groundfast': 'a', 'grounddelayed': 'd'}])
+    engine = model.PowerFlowExtent(own, workDir, 60.0)
+    engine.checkCircuit()
+    own.protection = model.ProtectionRules(own, engine.faultStudy(0.025))
+    toFeeder1 = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, own, 'a tie', buses=('bus2026', 'bus1001'), lengthFt=1596.0)
+    quick = [model.TieRemoteControl('t', 'automation', None, 1, 0, 15, 0, own, 'remote control', tieKey=toFeeder1.key(), buses=toFeeder1.vertices, minutes=2.0),
+        model.Automation('t', 'automation', 'line.cb_202', 1, 0, 15, 0, own, 'remote control', minutes=2.0)]
+    evaluator = model.Evaluator(own, model.Customers(own, None), model.OutageSet([outage('5', 'line.l_2011_2012', 240)]), engine, costs, settings={'momentaryMinutes': 5.0})
+    manual, fast = (explained(evaluator, _portfolio('Upgraded circuit', toFeeder1, *parts), [])[1]['5'] for parts in ([], quick))
+    trips = 'The tie bus2026 to bus1001 cannot pick up the 37 loads below cb_202, because they would trip the recloser at cb_101. '
+    assert manual.endswith(trips + 'With the loads drawing 2 times their usual power after a long outage, it would carry 34.2 A at the peak 5 years out, over the limit of 80% of its 40 A phase pickup.'), manual
+    assert fast.endswith(trips + 'It would see 3.2 A of leftover current at the peak 5 years out, over the limit of 50% of its 5 A ground pickup.'), fast
+    assert set(model.TIE_REFUSALS) == {'spare', 'powerFlow', 'noSwitch', 'farOut', 'trips', 'slow'}
+    # Temporary faults and the devices that trip before the one that clears the fault.
+    recloser = model.ProtectiveDevice('r', 'recloser', 'line.l_3053_3055', 1, 0, 30, 0, feeder, 'a recloser on cable')
+    sectionalizer = lambda element: model.ProtectiveDevice('s', 'sectionalizer', element, 1, 0, 30, 0, feeder, 'a sectionalizer')
+    assert told(zones, [outage('a', 'line.l_3056_3057', 2)])['a'] == ('The breaker at cb_301 clears the temporary fault by opening and closing again, since it is the nearest breaker or recloser above '
+        'l_3056_3057. 135 loads lose power for 2 min.')
+    assert told(zones, [outage('a', 'line.l_3056_3057', 2)], recloser)['a'] == ('The new recloser at l_3053_3055 clears the temporary fault and stays open, since it is the nearest breaker or recloser above '
+        'l_3056_3057 and does not reclose with at least 80% of its zone on cable. 12 loads are out for 60 min, until a crew closes the recloser again.')
+    assert told(zones, [outage('q', 'line.l_3082_3107', 240)], sectionalizer('line.l_3080_3082'))['q'].endswith('71 loads are out until the repair. Before the sectionalizer opens, the breaker at cb_301 opens '
+        'and closes again, so 64 other loads lose power for 2 s.')
+    assert told(zones, [outage('u', 'line.l_3063_3064', 240)], recloser, sectionalizer('line.l_3055_3062'))['u'].endswith('6 loads are out until the repair. Before the sectionalizer opens, the new recloser at '
+        'l_3053_3055 opens and stays open, since it does not reclose with at least 80% of its zone on cable, so 6 other loads are out for 60 min, until a crew closes it again.')
+    fuse = model.ProtectiveDevice('f', 'fuse', 'line.l_3015_3018', 1, 0, 30, 0, feeder, 'a fuse', costRow='fuse')
+    assert told(model.ZoneExtent(feeder, 60.0, fuseBlowing=True), [outage('b', 'line.l_3019_3020', 1, model.RateModel.name)], fuse)['b'] == ('The new fuse at l_3015_3018 blows on the temporary fault, since it is '
+        'the nearest protective device above l_3019_3020. 4 loads are out for 60 min, until a crew replaces the fuse.')
+    # What the other upgrades do, in the words of the Cost reduction by upgrade table, and an outage that can go two ways.
+    harden = model.LineWork('h', 'harden', ['line.l_3030_3035'], 1, 0, 30, 0, feeder, 'hardening', costRow='harden')
+    ways = told(zones, [outage('m', ['line.l_2003_2004', 'line.l_3030_3035'], 300), outage('n', 'line.l_3030_3035', 300)], harden, reasons=[{'m': {'lessOften'}, 'n': {'lessOften'}}])
+    feeder3 = 'The breaker at cb_301 clears the fault, since it is the nearest protective device above l_3030_3035. '
+    assert ways['m'] == ('This outage can go 2 ways. In 80% of the cases: ' + clears + feeder3 + '179 loads are out until the repair. In 20% of the cases: The upgrades keep l_3030_3035 from failing. ' + clears
+        + '44 loads are out until the repair. Hardening on l_3030_3035 helps by interrupting some loads less often.'), ways['m']
+    assert ways['n'] == feeder3 + '135 loads are out until the repair. Hardening on l_3030_3035 helps by making the outage happen less often. On the upgraded circuit outage n happens 80% as often as before.'
+    buried = model.LineWork('u', 'underground', ['line.l_3030_3035'], 1, 0, 30, 0, feeder, 'undergrounding', costRow='underground_3_phase')
+    cable = outage('c', 'line.l_3030_3035', 300, model.RateModel.name, requires='underground')
+    assert told(zones, [cable])['c'] == 'This failure needs cable at l_3030_3035, which is overhead on the existing circuit, so the outage does not happen.'
+    under = told(zones, [outage('o', 'line.l_3030_3035', 300), cable], buried, reasons=[{'o': {'prevent'}}])
+    assert under['o'] == 'Three-phase undergrounding on l_3030_3035 helps by preventing the outage. On the upgraded circuit outage o no longer happens.'
+    assert under['c'].startswith('This is a failure of the new cable at l_3030_3035, so it does not happen on the existing circuit. ' + feeder3), under
+    # Generators, whose like sentences are one.
+    generators = [model.BackupDER(f'g{load}', 'generator', load, 1, 0, 20, 0, feeder, kw=500, fuelGal=fuel) for load, fuel in (('load_2005', 500), ('load_2008', 500), ('load_2009', 1))]
+    backed = told(zones, [outage('2', 'line.l_2003_2004', 900, start=pd.Timestamp(day)), outage('4', 'line.l_2003_2004', 1, start=pd.Timestamp('2023-05-05'))], *generators)
+    assert backed['2'].endswith('41 loads are out until the repair. Each of the generators at load_2005 and load_2008 carries its load for the whole outage after a 10-second takeover. The generator at load_2009 '
+        'carries its load for 15 min after a 10-second takeover and then runs out, so it is out until the repair.'), backed['2']
+    assert backed['4'].endswith('Each of the generators at load_2005, load_2008 and load_2009 does not act, because the outage is not longer than the Momentary Threshold of 5 min.'), backed['4']
+
+
 def _timesInSeconds(loc, data):
     ''' The times of a run's results files against its page's data, seconds in the files and minutes or hours in the data, and
 	the order of the files' outage columns. '''
@@ -7370,7 +7578,11 @@ def _testCallerRun():
     drop = ('fileNames', 'loggedWarnings', 'mapHtml')
     texts = lambda ob: re.sub(r'\ba microgrid', 'an island', json.dumps(ob).lower()).replace('microgrid', 'island')
     assert {k: texts(v) for k, v in data.items() if k not in drop} == {k: texts(v) for k, v in own.items() if k not in drop}, [k for k in own if k not in drop and texts(data[k]) != texts(own[k])]
-    for name in ('existing_vs_upgraded_outages.csv', model.RECORD_YEARS_FILE, model.LOAD_GROUPS_FILE, model.RECORD_LOADS_FILE, model.ISLAND_LOADS_FILE):
+    # The outages' file has the run's words in its explanations alone.
+    told, ownTold = (pd.read_csv(Path(place, 'existing_vs_upgraded_outages.csv'), dtype=str, keep_default_na=False) for place in (loc, ownLoc))
+    assert told.drop(columns='outage_time_explanation').equals(ownTold.drop(columns='outage_time_explanation')) and texts(told['outage_time_explanation'].tolist()) == texts(ownTold['outage_time_explanation'].tolist())
+    assert any('Microgrid ' in text for text in told['outage_time_explanation'])
+    for name in (model.RECORD_YEARS_FILE, model.LOAD_GROUPS_FILE, model.RECORD_LOADS_FILE, model.ISLAND_LOADS_FILE):
         assert Path(loc, name).read_bytes() == Path(ownLoc, name).read_bytes(), name
     # A cause reads in words on the page, and the data and the files keep its code.
     assert 'unknown' in data['statistics']['causes'] and any(o['cause'] == 'unknown' for o in data['outages']) and data['causeWords']['unknown'] == 'unknown outage cause'
@@ -7392,7 +7604,7 @@ def _testCallerRun():
             assert longer <= set(out) and len(longer) == row['customers'], (outage['outage_id'], name)
             assert sorted(out + carried) == record[circuit]['loads'] and set(carried) <= set(record[circuit]['carried_loads'])
             carriedSome += len(carried)
-    assert carriedSome > 0 and set(pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv')).columns[-2:]) == {'loads_out', 'loads_carried_by_island'}
+    assert carriedSome > 0 and set(pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv')).columns[-3:]) == {'loads_out', 'loads_carried_by_island', 'outage_time_explanation'}
     _timesInSeconds(loc, data)
     # The map's legend words name the caller's island, which the map's code reads whatever the word is.
     restoration = Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
@@ -7728,6 +7940,9 @@ class PartTests(unittest.TestCase):
 
     def test_record_results(self):
         _testRecordResults(workDir())
+
+    def test_explanations(self):
+        _testExplanations(feeder(), tied(), customers(), costs(), workDir())
 
 
 class ModelRunTests(unittest.TestCase):

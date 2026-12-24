@@ -427,6 +427,24 @@ For one outage a table under the dropdowns gives its cause, start, end, duration
 
 So outage 1 of the default run reads "665.4 h (actual)" and "66.5 h (weighted)", since the trim makes it happen 75% as often. The column Customer outage time calculation says how the time comes about, as "135 customers x 4.93 h = 665.4 h" on the Existing circuit tab and "18 customers x 4.93 h = 88.7 h" and "x 75% as often as on the existing circuit = 66.5 h" on the Upgraded circuit tab, whose table ends with the upgrades credited on the outage.
 
+The column Outage time explanation says in sentences why the outage went as it did on the tab's circuit. It names the device that cleared the fault and why that one, how many loads lost power, and how they came back, with the repair or sooner by switching. On the Upgraded circuit tab it goes on with what each upgrade did in the outage. An island or a generator that did nothing for a load the outage interrupts has its reason there, which is one of these.
+
+- The failed component is inside the island, or the load itself failed.
+- The outage, or the load's own time out, is not longer than the Momentary Threshold.
+- Its hours or its fuel ran out, and an island can share its hours with an outage that overlaps or touches this one.
+- The load is shed, with Island Load Shedding on.
+
+A tie, new or the circuit's own, that reaches loads the outage cut off and restored nothing has its reason on both tabs, which is one of these.
+
+- The section draws more than the Spare Capacity of Ties.
+- The power-flow check fails, with the limit it passes.
+- No switch isolates the tie's end from the fault.
+- The switching takes as long as the repair or longer.
+- The outage takes out the tie's other end too.
+- The section would trip a breaker or recloser beyond the tie.
+
+An upgrade that has nothing to do with the outage's loads is not mentioned. An outage that can go more than one way has its sentences for each way, with its share of the cases.
+
 On the page a customer outage time is always in hours. A duration reads in seconds up to 60 seconds, in minutes up to 120 minutes and in hours above that.
 
 ### Reliability metrics
@@ -459,6 +477,8 @@ Two tabs show each circuit's outages, a timeline of a record's customer outage t
 
 The log has two tabs of its own and a row for each outage that happens on the tab's circuit. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and a customer outage time of 665.4 h on the Existing circuit tab and 0.375 and 88.7 h on the Upgraded circuit tab.
 
+Outage time explanation is the column of the table under the restoration times map (above), here for every outage, those of failure rates too.
+
 The log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways.
 
 ### New backup generators
@@ -489,7 +509,7 @@ A run on an outage record also writes its results date by date, each on the exis
 | `existing_vs_upgraded_caidi_by_load_category.csv` | CAIDI of the critical and the noncritical loads, in an island and outside, with islands or critical loads alone. |
 | `existing_vs_upgraded_interruptions.csv` | Every stretch of every load's interruptions, `out`, `takeover` for the 10 seconds a generator or an island takes to start, `fed` while it carries the load, the one kind with power, and `ran_out` once its cover is over. |
 
-With islands or critical loads `existing_vs_upgraded_indices_by_load_group.csv` holds the six metrics of all customers and of each load group on both circuits, `year` being `all` for an average year and, with an outage record, each calendar year too. `existing_vs_upgraded_outages.csv` ends with the Outage log's names of loads, `loads_out` and with islands `loads_carried_by_island`.
+With islands or critical loads `existing_vs_upgraded_indices_by_load_group.csv` holds the six metrics of all customers and of each load group on both circuits, `year` being `all` for an average year and, with an outage record, each calendar year too. `existing_vs_upgraded_outages.csv` ends with the Outage log's names of loads, `loads_out` and with islands `loads_carried_by_island`, and then with its explanation, `outage_time_explanation`.
 
 A run that finishes without an error deletes its directory `runtime`, unless `KEEP_RUNTIME_FILE_DIRECTORY` is `True` at the top of `outageResilience.py`.
 

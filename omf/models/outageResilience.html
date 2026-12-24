@@ -45,6 +45,12 @@
 		   so, so that an outage of the whole circuit keeps its row short. */
 		table.orTable td.orNames { min-width:200px; }
 		table.orTable div.orNameList { max-height:150px; overflow:auto; }
+		/* A cell of long text, an outage's explanation, wraps it in a column wide enough for a sentence in two or three lines. */
+		table.orTable td.orLong { width:360px; min-width:360px; }
+		/* The outage tables under the restoration times map have less room, so the column is narrower there, and a table that is
+		   still wider than the card scrolls sideways. */
+		div#restorationBlock { overflow-x:auto; }
+		div#restorationBlock td.orLong { width:280px; min-width:280px; }
 		/* A line of text in a card, the line at the top that gives the run's warnings and logs and the line of the Backup
 		   generators section when no generator is proposed. */
 		div.orNote { padding:6px 10px; font-size:13px; }
@@ -590,7 +596,9 @@
 					var text = cellText(c), title = (c !== null && typeof c === 'object' && c.title) ? ' title="' + escapeHtml(c.title) + '"' : '';
 					// A cell of lines marked wrap wraps them (orWrap).
 					var wrap = (c !== null && typeof c === 'object' && c.wrap) ? ' orWrap' : '';
-					// A cell of names ({text, names: true}) wraps them in a box of its own (orNameList).
+					// A cell of long text ({text, long: true}) wraps it in a column of its own width (orLong), and a cell of names
+					// ({text, names: true}) wraps them in a box of its own (orNameList).
+					if (c !== null && typeof c === 'object' && c.long) { return '<td class="text orLong"' + (rowspan > 1 ? ' rowspan="' + rowspan + '"' : '') + '>' + escapeHtml(text) + '</td>'; }
 					if (c !== null && typeof c === 'object' && c.names) { return '<td class="text orNames"><div class="orNameList">' + escapeHtml(text) + '</div></td>'; }
 					var content = (c !== null && typeof c === 'object' && (c.lines || (c.spans && c.spans.length))) ? (c.lines || [c]).map(lineHtml).join('') : escapeHtml(text === null || text === undefined ? '' : text);
 					return '<td class="' + (t.headers[j][1] ? 'text' : '') + wrap + '"' + (rowspan > 1 ? ' rowspan="' + rowspan + '"' : '') + title + '>' + content + '</td>';
@@ -654,7 +662,8 @@
 			var OUTAGE_TIPS = {start: 'When the outage started. Blank for outages from failure rates, which have no dates.', end: 'When the outage ended. Blank for outages from failure rates, which have no dates.',
 				duration: 'How long the outage lasts, from its start to the end of the repair.', cause: 'What caused the outage.',
 				components: 'The components that failed in the outage. Components joined by a plus sign failed together.', types: 'The type of each failed component, in the components\' order.',
-				customerTime: 'How long customers were without power in the outage, added up over every customer. Momentary interruptions are left out.'};
+				customerTime: 'How long customers were without power in the outage, added up over every customer. Momentary interruptions are left out.',
+				explanation: 'Why the outage put out the loads it did, how they came back, and what the circuit upgrades did or why they did nothing.'};
 			var out = allOutputData;
 			var settings = out['settings'];
 			var stats = out['statistics'];
@@ -1586,9 +1595,9 @@
 				// outage dropdown, and the all outages view shows no table. What does not show takes no room (orHidden), so the card
 				// ends under what shows. Failure rates have no outage table.
 				// An outage is one row of a table, its columns Outage cause, Outage start, Outage end, Duration, Failed components,
-				// Component types, Customer outage time and Customer outage time calculation, and on the Upgraded circuit tab
-				// Upgrades at the end. The cause, the start, the end, the duration, the failed component and its type have a line for
-				// each failed component, the customer outage time on the tab is one cell over the outage's lines, and so are the
+				// Component types, Customer outage time, Customer outage time calculation and Outage time explanation, and on the
+				// Upgraded circuit tab Upgrades at the end. The cause, the start, the end, the duration, the failed component and its
+				// type have a line for each failed component, the customer outage time on the tab is one cell over the outage's lines, and so are the
 				// lines of how that time comes about, which wrap inside their column, and the upgrades credited on the outage, a line
 				// each, all as the model writes them.
 				// A click anywhere on the row finds every failed component on the map and zooms the map to them.
@@ -1614,7 +1623,8 @@
 					return [['Outage cause', true, 'What made each failed component fail.'], ['Outage start', true, OUTAGE_TIPS.start], ['Outage end', true, OUTAGE_TIPS.end], ['Duration', true, OUTAGE_TIPS.duration],
 						['Failed components', true, 'The components that failed in the outage, one on each line.'], ['Component types', true, 'The type of each failed component.'],
 						['Customer outage time', true, OUTAGE_TIPS.customerTime + (tab === 1 ? ' A weighted time counts how often the outage still happens with the upgrades, or averages the ways it can go.' : '')],
-						['Customer outage time calculation', true, 'How the customer outage time comes about, from the customers and how long each was without power.']].concat(
+						['Customer outage time calculation', true, 'How the customer outage time comes about, from the customers and how long each was without power.'],
+						['Outage time explanation', true, OUTAGE_TIPS.explanation]].concat(
 						tab === 1 ? [['Upgrades', true, 'The circuit upgrades that lower the outage\'s cost to customers.']] : []);
 				}
 				function shownView() { return chosen.outage === null ? views.indices[chosen.index] : views.outages[chosen.outage]; }
@@ -1626,7 +1636,8 @@
 						if (outage === null) { return; }
 						function column(i) { return outage.rows.map(function(row) { return row[i]; }); }
 						var cells = [column(0), column(1), column(2), outage.rows.map(function() { return outage.duration; }), column(3), column(4), outage.totals[tab],
-							{lines: tab === 1 ? outage.calculation : outage.existingCalculation, wrap: true}].concat(tab === 1 ? [{lines: outage.upgrades}] : []);
+							{lines: tab === 1 ? outage.calculation : outage.existingCalculation, wrap: true},
+							{text: outage.explanations[tab], long: true}].concat(tab === 1 ? [{lines: outage.upgrades}] : []);
 						table(outageTable.id, outageHeaders(tab), [cells], null, null, {sortable: false, map: 'restoration', finds: [outage.find]});
 					});
 				}
@@ -1786,14 +1797,15 @@
 					['Duration', false, OUTAGE_TIPS.duration], ['Failed components', true, OUTAGE_TIPS.components], ['Component types', true, OUTAGE_TIPS.types],
 					['Times / yr', false, 'How many times a year the outage happens on the tab\'s circuit.'], ['Cleared by', true, 'The protective device that opens to clear the fault, or the source.'],
 					['Customers out', false, 'How many customers lose power for longer than a momentary interruption.'], ['Momentary customers', false, 'How many customers have a momentary interruption alone.'],
-					['Customer outage time', false, OUTAGE_TIPS.customerTime]].concat(SHOW_DOLLARS ? [['Customer cost / yr', false, 'What the outage costs the customers in an average year.'],
+					['Customer outage time', false, OUTAGE_TIPS.customerTime], ['Outage time explanation', true, OUTAGE_TIPS.explanation]].concat(SHOW_DOLLARS ? [['Customer cost / yr', false, 'What the outage costs the customers in an average year.'],
 					['Utility cost / yr', false, 'What the outage costs the utility in an average year.']] : [], [['Loads out', true, 'The loads that lose power in the outage, momentary interruptions included.']],
 					settings.islands ? [['Loads carried by ' + NAMES.island, true, 'The loads ' + NAMES.anIsland + ' powers through the outage. They lose power only for the moment it takes over.']] : []),
 					out['outages'].filter(function(e) { return e.results[name].weight > 0; }).map(function(e) {
 						var r = e.results[name];
 						// A cause in words (the outputs' causeWords), wind, ice and heat for wind_ice_heat.
 						return [e.outage_id, e.cause.split(' + ').map(causeName).join(' + '), e.start, e.end, {text: e.duration, sort: e.minutes}, e.element, e.component_type, num(r.weight, 4),
-							r.device, num(r.customers, 0), num(r.momentary_customers, 0), hoursCell(r.customer_minutes)].concat(SHOW_DOLLARS ? [money(r.customer_cost_per_year), money(r.utility_cost_per_year)] : [],
+							r.device, num(r.customers, 0), num(r.momentary_customers, 0), hoursCell(r.customer_minutes),
+							{text: r.outage_time_explanation, long: true}].concat(SHOW_DOLLARS ? [money(r.customer_cost_per_year), money(r.utility_cost_per_year)] : [],
 							[namesCell(r.loads_out)], settings.islands ? [namesCell(r.loads_carried_by_island)] : []);
 					}), null, null);
 			}

@@ -94,12 +94,12 @@ over all outages, or with a record of outages by its time out in one outage, its
 on the Upgraded circuit tab its time when the outage happens there times how often it still happens (restorationColoring).
 Under the map a dropdown chooses all outages or one outage, a second dropdown under it chooses the index in the all outages
 view alone, and under the first a table lists one outage's failed components with its customer outage time on the tab
-(outageTotal), how that time comes about (outageCalculation) and, on the Upgraded circuit tab, the upgrades credited on it
-(writeMap). Reliability metrics holds six charts for the year and the group of loads that two dropdowns choose
+(outageTotal), how that time comes about (outageCalculation), why the outage went as it did (Explainer) and, on the
+Upgraded circuit tab, the upgrades credited on it (writeMap). Reliability metrics holds six charts for the year and the group of loads that two dropdowns choose
 (reliabilityGroups). Outage timeline and Outage log each have an Existing circuit tab and an Upgraded circuit tab, drawn as
 the maps' tabs are. Outage timeline holds for the chosen tab's circuit a timeline of the recorded outages' customer outage
 time by month stacked by cause and the outages by cause and by failed component type (statistics), and Outage log the
-outages that happen on that circuit. New backup generators holds a table of the generator-supported loads, each with its own costs, its
+outages that happen on that circuit, each with its explanation (Explainer). New backup generators holds a table of the generator-supported loads, each with its own costs, its
 generator's cost, size, runtime and fuel (BackupSimulator.sweep) and its hours without power (generatorLoadsTable).
 Protection zones colors each zone, and the zones table under it switches with the tab too,
 Existing circuit with the zones of the circuit as uploaded and Upgraded circuit with those of the upgraded circuit
@@ -3572,6 +3572,11 @@ class IslandSystem:
 		''' How many minutes the island carries its loads when its backup starts at this time. '''
 		return self.hours[self.hourOf(timestamp)] * 60.0
 
+	def cause(self, outage, load):
+		''' Why the island gives a load no cover in an outage that keeps it from doing so, the code and the fact of a BackupAct. '''
+		inside = next((element for element in outage.elements if element in self.inside), None)
+		return ('failed', None) if inside is None else ('inside', (inside, outage.id))
+
 	def coverage(self, outMinutes, start=None):
 		''' How much of an outage of outMinutes the island carries, as BackupSimulator.coverage gives it for a generator,
 		[(probability, minutes covered, 0 gallons), ...]. An outage without a start (None) tries the SURVIVAL_STARTS start hours
@@ -3579,6 +3584,16 @@ class IslandSystem:
 		hours = [self.hours[self.hourOf(start)]] if start is not None else [self.hours[k * 365] for k in range(SURVIVAL_STARTS)]
 		counts = collections.Counter(min(outMinutes, value * 60.0) for value in hours)
 		return [(count / len(hours), covered, 0.0) for covered, count in sorted(counts.items(), key=lambda item: -item[0])]
+
+
+# What a backup system (its key) does for a load that an outage (its id) interrupts, recorded where the evaluator decides it, for a
+# state that explains itself (Evaluator.explained). code is one of
+# - acts, it carries the load for as long as its hours or its fuel last, fact being when an island's backup window starts, or None
+#   for a window that starts with the outage,
+# - inside, a failed component lies inside the island, fact being (the component, the id of the outage it fails in),
+# - failed, the load itself failed, and
+# - short, the load is out no longer than the Momentary Threshold.
+BackupAct = collections.namedtuple('BackupAct', ('system', 'outage', 'load', 'code', 'fact'))
 
 
 def _afterObject(tree, at):
@@ -3658,6 +3673,8 @@ class NetworkState:
 		self.lines = None
 		self.switched = {}
 		self.receiving = {}
+		# Whether the engine and the evaluator record why they decide as they do (Evaluator.explained), which the search never asks.
+		self.explaining = False
 
 	def cable(self):
 		''' The spans this state's undergrounding puts on cable, a frozenset, which count as cable in the 80% rule of reclosing
@@ -5687,9 +5704,10 @@ class LoadStatus:
 	with the tie's far end (tieFar); devices lists the devices that cleared the faults (None for the source); trips counts
 	the manual switching steps the restoration takes, each a restoration crew trip (UtilityCost.restoration). lends holds the
 	feeders the restoration draws on through two or more ties, {the feeder's head: (kW, the ties' names)}
-	(ZoneExtent.lending). '''
+	(ZoneExtent.lending). story holds why the status is as it is, recorded only for a state that explains itself
+	(NetworkState.explaining, ZoneExtent.story). '''
 
-	def __init__(self, interruptions=None, notes=None, device='', vertexOut=None, tieFar=None, devices=None, trips=0, lends=None):
+	def __init__(self, interruptions=None, notes=None, device='', vertexOut=None, tieFar=None, devices=None, trips=0, lends=None, story=None):
 		''' Make the status of one outage from its interruptions, (load, start, end) in minutes, keeping the ones that last,
 		with its notes, the device that cleared it and what the engine found on the way. '''
 		self.rows = [(load, float(start), float(end)) for load, start, end in (interruptions or []) if end > start]
@@ -5700,6 +5718,7 @@ class LoadStatus:
 		self.devices = list(devices or [])
 		self.trips = trips
 		self.lends = lends or {}
+		self.story = story
 
 	@classmethod
 	def fromMinutes(cls, minutes, **kwargs):
@@ -5825,6 +5844,12 @@ def transferWords(which, amps, pickup, cold):
 		f'{RECEIVING_GROUND_SHARE:.0%} of its {pickup:g} A ground pickup')
 
 
+# Why a tie could not restore a part of an outage's zone, the codes of a refusal (ZoneExtent.stagePlan), each with what it means.
+# The explanations give every one (Explainer.tieSentences). slow is ZoneExtent.status's, which knows how long the outage lasts.
+TIE_REFUSALS = {'spare': 'the part draws more than the tie\'s spare capacity', 'powerFlow': 'the restoration fails the power-flow check', 'noSwitch': 'no switch isolates the tie\'s end from the fault',
+	'farOut': 'the outage takes the tie\'s other end out too', 'trips': 'a breaker or recloser beyond the tie would trip', 'slow': 'the switching takes as long as the repair or longer'}
+
+
 class ZoneExtent(ExtentEngine):
 	''' Protection-zone extent with sectionalizing and tie restoration, on the radial tree.
 
@@ -5921,6 +5946,7 @@ class ZoneExtent(ExtentEngine):
 		# one of them puts out the loads it restored in an overlapping outage (Evaluator._case).
 		if outage.isMomentary(self.momentaryMinutes):
 			vertexOut, opened = {}, set()
+			faults, reach = [], []
 			for failed in live:
 				fuse = blownFuse(feeder, state, outage, failed, self.fuseBlowing) if self.useProtection else None
 				reclosing = feeder.clearingElement(failed, state.devices, RECLOSING_DEVICES) if self.useProtection and fuse is None else None
@@ -5940,7 +5966,12 @@ class ZoneExtent(ExtentEngine):
 					minutes[load] = max(minutes.get(load, 0.0), out)
 				for vertex in feeder.verticesBelowElement(device):
 					vertexOut[vertex] = max(vertexOut.get(vertex, 0.0), out)
-			return LoadStatus.fromMinutes(minutes, notes=notes, device=', '.join(dict.fromkeys(devices)), vertexOut=vertexOut, devices=cleared, trips=len(opened))
+				if state.explaining:
+					action = 'blows' if fuse is not None else 'locksOut' if device in opened else 'recloses' if self.useProtection else 'below'
+					faults.append({'failed': failed, 'device': device, 'action': action, 'above': None, 'refused': []})
+					reach.append((out, loads, ('crew', device) if device in opened else ('blink', device)))
+			return LoadStatus.fromMinutes(minutes, notes=notes, device=', '.join(dict.fromkeys(devices)), vertexOut=vertexOut, devices=cleared, trips=len(opened),
+				story=self.story(outage, minutes, faults, reach) if state.explaining else None)
 		# Sustained: one restoration plan per failed element; with several, a second pass in which each plan knows how long
 		# the others keep its ties' far ends out.
 		# The hour of the year the outage starts (None without a start) sets the load a tie would have to pick up.
@@ -5956,6 +5987,7 @@ class ZoneExtent(ExtentEngine):
 							blocked[vertex] = max(blocked[vertex], restore)
 				plans.append(self.plan(failed, state, blocked=blocked, hour=hour))
 		vertexMinutes, tieFar, tieOf, tieCold, trips = collections.defaultdict(float), {}, {}, {}, set()
+		faults, reach = [], []
 		for plan in plans:
 			for vertex, restore in plan['restore'].items():
 				vertexMinutes[vertex] = max(vertexMinutes[vertex], min(duration, restore))
@@ -5972,6 +6004,10 @@ class ZoneExtent(ExtentEngine):
 			# out until a crew closes it again. A service transformer's fuse clears its own transformer's failure before the
 			# reclosing device acts, so it blinks nobody (blinksAbove).
 			clearing = plan['clearing']
+			if state.explaining:
+				# A tie that can restore a part, in its minutes, is refused when the repair comes first.
+				refused = [{**r, 'code': 'slow'} if r['code'] == 'restores' else r for r in plan['refused'] if r['code'] != 'restores' or r['minutes'] >= duration]
+				faults.append({'failed': plan['failed'], 'device': clearing, 'action': 'clears' if self.useProtection else 'below', 'above': None, 'refused': refused})
 			if blinksAbove(feeder, state, outage, clearing, self.fuseBlowing):
 				reclosing = feeder.clearingElement(clearing, state.devices, RECLOSING_DEVICES)
 				out = BLINK_MINUTES
@@ -5982,6 +6018,10 @@ class ZoneExtent(ExtentEngine):
 				for load in (feeder.loadsBelowElement(reclosing) if reclosing else feeder.loads):
 					vertex = feeder.loads[load]['vertex']
 					vertexMinutes[vertex] = max(vertexMinutes[vertex], min(duration, out))
+				if state.explaining:
+					faults[-1]['above'] = {'device': reclosing, 'recloses': out == BLINK_MINUTES}
+					reach.append((min(duration, out), feeder.loadsBelowElement(reclosing) if reclosing else list(feeder.loads), ('repair',) if out >= duration else
+						('blink', reclosing) if out == BLINK_MINUTES else ('crew', reclosing)))
 		loadFar, loadTie = {}, {}
 		for vertex, out in vertexMinutes.items():
 			for load in feeder.loadsAtVertex.get(vertex, ()):
@@ -5991,7 +6031,32 @@ class ZoneExtent(ExtentEngine):
 		# The feeders this outage's restoration draws on through two or more ties, for the run's warning.
 		lends = self.lending({load: (loadFar[load], key, cold) for load, (key, cold) in loadTie.items() if minutes[load] < duration}, state, hour)
 		return LoadStatus.fromMinutes(minutes, notes=notes, device=', '.join(dict.fromkeys(devices)), vertexOut=dict(vertexMinutes), tieFar=loadFar, devices=cleared, trips=len(trips),
-			lends=lends)
+			lends=lends, story=self.story(outage, minutes, faults, reach, plans) if state.explaining else None)
+
+	def story(self, outage, minutes, faults, reach, plans=()):
+		''' Why the status of an outage is as it is, for the outage's explanation (Explainer), as {faults, back}.
+		- faults is a list with a fault for each failed line or transformer, {failed, device (what clears it, None for the source),
+		  action, above, refused}. action says what the device does, 'clears' (a permanent fault), 'recloses' (a temporary fault it
+		  clears by opening and closing again), 'blows' (a fuse, on a temporary fault), 'locksOut' (a breaker or recloser that does
+		  not reclose, on a temporary fault) or 'below' (Outage Extent on downstream only, the device being the failed component).
+		  above is None, or the reclosing device that trips before the clearing device on a permanent fault, {device, recloses},
+		  and refused what each tie could not restore (stagePlan, TIE_REFUSALS).
+		- back is {load: how the load comes back}, for the restoration that decides its minutes, ('failed',) for a load that
+		  failed itself, ('repair',), ('switch', the switch that opens, by hand?), ('tie', the tie's key, the isolating element, that
+		  one opened by hand?, the tie closed by hand?), ('crew', the fuse a crew replaces or the breaker or recloser it closes
+		  again) or ('blink', the device that recloses).
+		reach lists the loads a device's own operation puts out, (minutes, loads, how they come back). '''
+		back = {failed: ('failed',) for failed in outage.elements if failed in self.feeder.loads}
+		for plan in plans:
+			for vertex, restore in plan['restore'].items():
+				for load in self.feeder.loadsAtVertex.get(vertex, ()):
+					if load not in back and minutes[load] == min(outage.minutes, restore):
+						back[load] = ('repair',) if restore >= outage.minutes else plan['back'][vertex]
+		for out, loads, how in reach:
+			for load in loads:
+				if load not in back and minutes[load] == out:
+					back[load] = how
+		return {'faults': faults, 'back': back}
 
 	def lending(self, restored, state, hour):
 		''' The feeders that one outage's restoration draws on through two or more ties, {the feeder's head: (kW, the ties'
@@ -6019,7 +6084,8 @@ class ZoneExtent(ExtentEngine):
 		device's label, 'clearing': its full name (None = the source), 'steps': [(minutes, 'open' or 'close', the switch or
 		the tie's key, done by hand?)], the switching steps the restoration takes, 'tieUses': [(the tie's key, minutes, {the
 		switches that restoration needs}, the tie's far end)], one for each branch a tie picks up (tieSwitchesUsed and
-		secondFaultStudy read them), 'notes': [...]} for every vertex that loses power. Plans do not depend on the outage's
+		secondFaultStudy read them), 'notes': [...]} for every vertex that loses power, and for a state that explains itself
+		(NetworkState.explaining) 'back' and 'refused' too (stagePlan). Plans do not depend on the outage's
 		length, so they are kept on the state and reused by every outage on the element.
 
 		Restoration runs in two stages when remote-controlled and manual switches mix, as in Brown's two-stage restoration
@@ -6046,7 +6112,9 @@ class ZoneExtent(ExtentEngine):
 				if vertex in stage['tieFar']:
 					tieFar[vertex], tieOf[vertex], tieCold[vertex] = stage['tieFar'][vertex], stage['tieOf'][vertex], stage['tieCold'][vertex]
 			plan = {**plan, 'restore': restore, 'tieFar': tieFar, 'tieOf': tieOf, 'tieCold': tieCold, 'steps': first['steps'] + plan['steps'], 'tieUses': first['tieUses'] + plan['tieUses'],
-				'notes': plan['notes'] + [note for note in first['notes'] if note not in plan['notes']]}
+				'notes': plan['notes'] + [note for note in first['notes'] if note not in plan['notes']],
+				**({'back': {**plan['back'], **{vertex: how for vertex, how in first['back'].items() if first['restore'][vertex] < plan['restore'][vertex]}},
+				'refused': plan['refused'] + [r for r in first['refused'] if (r['tie'], r['branch']) not in {(q['tie'], q['branch']) for q in plan['refused']}]} if state.explaining else {})}
 		if blocked is None:
 			state.cache[key] = plan
 		return plan
@@ -6056,7 +6124,10 @@ class ZoneExtent(ExtentEngine):
 		the faulted section is bounded by the elements of switches (element -> type, the state's devices, or for the first
 		stage its remote-controlled ones). The switch at the section's upstream end opens in its own time and brings back the
 		loads above it, and a tie picks up each branch cut off beyond a switch below it (tieRestoreMinutes, with automatedOnly
-		only a remote-controlled tie). '''
+		only a remote-controlled tie). For a state that explains itself the plan also has back, {vertex: how it comes back}
+		(story) for the vertices that switching restores, and refused, a record for each tie that could not restore a part of the
+		zone, {tie: its key, branch: the part's first vertex (None for the faulted section), loads: how many stay out, isolator,
+		code} with the facts of its code (TIE_REFUSALS), and one with code restores and its minutes for each tie that can. '''
 		feeder = self.feeder
 		if self.useProtection:
 			device = feeder.clearingElement(failed, state.devices, PROTECTIVE_DEVICES)
@@ -6078,6 +6149,7 @@ class ZoneExtent(ExtentEngine):
 		# off it beyond a switch; a branch is named by its first vertex. A vertex a tie restores keeps the tie's far end
 		# (tieFar), the tie's key (tieOf) and whether its restoration is cold (tieCold).
 		restore, notes, branchMinutes, branchFar, branchTie, branchCold, tieFar, tieOf, tieCold = {}, [], {}, {}, {}, {}, {}, {}, {}
+		refused, branchBack = ([], {}) if state.explaining else (None, None)
 		stack = [(root, 'section' if root in section else 'upstream') for root in roots]
 		while stack:
 			vertex, where = stack.pop()
@@ -6095,7 +6167,7 @@ class ZoneExtent(ExtentEngine):
 				if child in section:
 					stack.append((child, 'section'))
 				elif where == 'section':
-					tied, far, tie, viaUpstream, cold = self.tieRestoreMinutes(failed, state, child, section, roots, upMinutes, notes, blocked, hour, automatedOnly)
+					tied, far, tie, viaUpstream, cold = self.tieRestoreMinutes(failed, state, child, section, roots, upMinutes, notes, blocked, hour, automatedOnly, refused)
 					branchMinutes[('branch', child)] = math.inf if tied is None else tied
 					branchFar[('branch', child)] = far
 					branchTie[('branch', child)] = tie['key'] if tie is not None else None
@@ -6106,11 +6178,26 @@ class ZoneExtent(ExtentEngine):
 						isolator = feeder.parentElement[child]
 						steps += [(tied, 'open', isolator, isolator not in state.automated), (tied, 'close', tie['key'], self.tieManual(tie, state))]
 						tieUses.append((tie['key'], tied, {isolator} | ({boundary} if viaUpstream else set()), far))
+						if branchBack is not None:
+							branchBack[child] = ('tie', tie['key'], isolator, isolator not in state.automated, self.tieManual(tie, state))
 					stack.append((child, ('branch', child)))
 				else:
 					stack.append((child, where))
+		told = {}
+		if state.explaining:
+			# A vertex that switching restores is above the faulted section, back by the opening of its upstream switch, or in a
+			# branch a tie picks up.
+			back = {vertex: ('switch', boundary, boundary not in state.automated) for vertex, out in restore.items() if out < math.inf and vertex not in tieOf}
+			back.update({vertex: how for child, how in branchBack.items() for vertex in restore if feeder.isBelow(vertex, child)})
+			# A tie that ends in the faulted section restores nothing of the zone through that end, since no switch separates it from
+			# the fault.
+			if not automatedOnly:
+				loads = sum(len(feeder.loadsAtVertex.get(vertex, ())) for vertex, out in restore.items() if out == math.inf)
+				refused += [{'tie': tie['key'], 'branch': None, 'loads': loads, 'isolator': None, 'code': 'noSwitch', 'end': near} for tie in state.ties for near, far in (tie['vertices'], tie['vertices'][::-1])
+					if near in section and far not in section]
+			told = {'failed': failed, 'back': back, 'refused': refused}
 		return {'restore': restore, 'tieFar': tieFar, 'tieOf': tieOf, 'tieCold': tieCold, 'device': feeder.label(device) if device else 'source',
-			'clearing': device if self.useProtection else None, 'steps': steps, 'tieUses': tieUses, 'notes': notes}
+			'clearing': device if self.useProtection else None, 'steps': steps, 'tieUses': tieUses, 'notes': notes, **told}
 
 	def faultedSection(self, failed, sps, roots, extendUp):
 		''' Vertices still connected to the failed element once every switch and device other than it is open: the part
@@ -6148,7 +6235,7 @@ class ZoneExtent(ExtentEngine):
 			below, v = v, feeder.parent.get(v)
 		return None
 
-	def tieRestoreMinutes(self, failed, state, branchRoot, section, roots, upMinutes, notes, blocked=None, hour=None, automatedOnly=False):
+	def tieRestoreMinutes(self, failed, state, branchRoot, section, roots, upMinutes, notes, blocked=None, hour=None, automatedOnly=False, refused=None):
 		''' Earliest restoration of a cut-off branch through a tie, as (minutes, the tie's far end, the tie, whether its far end
 		comes back by the opening of the faulted section's upstream switch, whether the restoration is cold), or (None, None,
 		None, False, False). The tie needs one end in the
@@ -6161,7 +6248,8 @@ class ZoneExtent(ExtentEngine):
 		none to open. A restoration that comes more than COLD_LOAD_MINUTES after the outage starts is cold, whoever works its
 		switches and whatever it waits for, its far end's other failures too, so its section counts COLD_LOAD_FACTOR times
 		its load (cold-load pickup). With automatedOnly, in the first stage of a plan, only a remote-controlled tie is
-		tried. '''
+		tried. A tie that reaches the branch adds a record to refused, why it cannot restore it or in how many minutes it can,
+		unless that is None (stagePlan). '''
 		# The tie also needs the spare capacity for the branch's load at the outage's start hour (its peak with hour None),
 		# that load counted COLD_LOAD_FACTOR times when the restoration is cold (tieFits), and the breakers and reclosers on
 		# its far side that refuse a restoration, the circuit's own and the cutout-mounted reclosers the model sets, must
@@ -6170,6 +6258,9 @@ class ZoneExtent(ExtentEngine):
 		feeder = self.feeder
 		isolator = feeder.parentElement[branchRoot]
 		best, bestFar, bestTie, bestUp, bestCold = None, None, None, False, False
+		def refuse(tie, code, why=None):
+			if refused is not None:
+				refused.append({'tie': tie['key'], 'branch': branchRoot, 'loads': len(feeder.loadsBelow(branchRoot)), 'isolator': isolator, 'code': code, **(why or {})})
 		for tie in state.ties:
 			manual = self.tieManual(tie, state)
 			if automatedOnly and manual:
@@ -6182,31 +6273,41 @@ class ZoneExtent(ExtentEngine):
 				restore, viaUpstream = isolate + close, False
 				if any(feeder.isBelow(far, root) for root in roots):
 					if far in section or self.branchRoot(far, section, roots) is not None or upMinutes is None:
+						# A tie with both ends in the branch reaches no power by itself, so it is no tie of the branch.
+						if not feeder.isBelow(far, branchRoot):
+							refuse(tie, 'farOut', {'end': far})
 						continue
 					restore, viaUpstream = max(restore, upMinutes), True
 				if blocked and blocked.get(far, 0.0) > 0:
 					if math.isinf(blocked[far]):
+						refuse(tie, 'farOut', {'end': far})
 						continue
 					restore = max(restore, blocked[far])
 				# The section comes back cold when the tie picks it up more than COLD_LOAD_MINUTES after the outage starts.
 				cold = restore > COLD_LOAD_MINUTES
-				if not self.tieFits(tie, branchRoot, isolator, hour, notes, cold=cold):
+				why = {'cold': cold}
+				if not self.tieFits(tie, branchRoot, isolator, hour, notes, cold=cold, why=why):
+					refuse(tie, 'spare', why)
 					continue
-				if not self.receivingFits(tie, far, isolator, state, notes, cold=cold):
+				if not self.receivingFits(tie, far, isolator, state, notes, cold=cold, why=why):
+					refuse(tie, 'trips', why)
 					continue
-				if not self.tieWorks(failed, state, tie, branchRoot, isolator, notes, cold=cold):
+				if not self.tieWorks(failed, state, tie, branchRoot, isolator, notes, cold=cold, why=why):
+					refuse(tie, 'powerFlow', why)
 					continue
+				refuse(tie, 'restores', {'minutes': restore})
 				if best is None or restore < best:
 					best, bestFar, bestTie, bestUp, bestCold = restore, far, tie, viaUpstream, cold
 		return best, bestFar, bestTie, bestUp, bestCold
 
-	def tieFits(self, tie, branchRoot, isolator, hour, notes, cold=False):
+	def tieFits(self, tie, branchRoot, isolator, hour, notes, cold=False, why=None):
 		''' The tie capacity test: the branch's pre-fault load (the kW of every load below the branch's first vertex in the
 		outage's start hour of the year, their peak kW when the outage has no start hour) must be within the tie's spare
 		capacity, the Spare Capacity of Ties input, for every tie. With cold, for a restoration that comes more than
 		COLD_LOAD_MINUTES after the outage starts (tieRestoreMinutes), its load counts COLD_LOAD_FACTOR times (cold-load
 		pickup). The test limits each tie alone, so two ties drawing on one feeder can each pass with loads the feeder could not
-		lend at once (lending finds such outages for the run's warning). '''
+		lend at once (lending finds such outages for the run's warning). A refusal puts its facts in why, a dict, when it is given
+		one: the load's kW, whether that is its peak and the tie's spare kW. '''
 		feeder = self.feeder
 		spare = self.tieSpareKw
 		loads = feeder.loadsBelow(branchRoot)
@@ -6214,13 +6315,15 @@ class ZoneExtent(ExtentEngine):
 		pickup = COLD_LOAD_FACTOR * kw if cold else kw
 		if pickup <= spare + 1e-9:
 			return True
+		if why is not None:
+			why.update({'kw': kw, 'peak': hour is None, 'spare': spare})
 		when = "at the outage's start" if hour is not None else 'at peak'
 		counted = f', counted {COLD_LOAD_FACTOR:g} times {coldReason()},' if cold else ''
 		_addNote(notes, f'Tie {tie["name"]} cannot pick up the {len(loads)} loads below {feeder.label(isolator)}, since their {kw:,.1f} kW {when}{counted} '
 			f'exceed its {spare:,.0f} kW of spare capacity.')
 		return False
 
-	def receivingFits(self, tie, far, isolator, state, notes, cold=False):
+	def receivingFits(self, tie, far, isolator, state, notes, cold=False, why=None):
 		''' The receiving devices' load check beside the tie capacity test, on an OpenDSS circuit with a fault study. The
 		breakers and reclosers that pick up the section below isolator through the tie's far end (far) and refuse a
 		restoration that would trip them, the circuit's own and the cutout-mounted reclosers the model sets on one or two
@@ -6231,11 +6334,14 @@ class ZoneExtent(ExtentEngine):
 		Otherwise the restoration would trip the device, the tie restores nothing through that end, a note says so, and the
 		refusal is kept in refusals for the run's warning on the device (refusalWarnings). A breaker the model assumes and a
 		three-phase recloser it sets never refuse it, since they get a second setting group for the tie's state
-		(secondFaultStudy). With no fault study, as on a GridLAB-D circuit, it passes. '''
+		(secondFaultStudy). With no fault study, as on a GridLAB-D circuit, it passes. A refusal puts its facts in why, a dict,
+		when it is given one: the device, which side trips, the amperes and the pickup. '''
 		found = state.receivingFailure(far, isolator, self.fuseBlowing, cold)
 		if found is None:
 			return True
 		device, which, amps, pickup = found
+		if why is not None:
+			why.update({'device': device, 'side': which, 'amps': amps, 'pickup': pickup})
 		feeder, kind = self.feeder, state.devices[device]
 		# The refusal at its worst for each device and side, by the share of the limit its load reaches, with the ties it
 		# refused, over every circuit the run tries.
@@ -6249,9 +6355,10 @@ class ZoneExtent(ExtentEngine):
 			f'{feeder.label(device)} would then {transferWords(which, amps, pickup, cold)}.{cutout}')
 		return False
 
-	def tieWorks(self, failed, state, tie, branchRoot, isolator, notes, cold=False):
+	def tieWorks(self, failed, state, tie, branchRoot, isolator, notes, cold=False, why=None):
 		''' Topology alone says yes. PowerFlowExtent checks voltages and loading, the branch's loads at COLD_LOAD_FACTOR times
-		their power with cold, for a restoration that comes more than COLD_LOAD_MINUTES after the outage starts. '''
+		their power with cold, for a restoration that comes more than COLD_LOAD_MINUTES after the outage starts, and puts the
+		limit a refusal passes in why, a dict, when it is given one. '''
 		return True
 
 
@@ -6291,15 +6398,16 @@ class PowerFlowExtent(ZoneExtent):
 		self.baseLoading = None
 		self.converged = self.iterations = None
 
-	def tieWorks(self, failed, state, tie, branchRoot, isolator, notes, cold=False):
+	def tieWorks(self, failed, state, tie, branchRoot, isolator, notes, cold=False, why=None):
 		''' Tell whether a tie's restoration of a branch passes the power flow check (solve), each check made once and kept,
-		with a note saying why when it does not. '''
+		with a note saying why when it does not, and the limit it passes in why (ZoneExtent.tieWorks). '''
 		key = (failed, tie['name'], branchRoot, cold)
 		if key not in self.cache:
-			ok, detail = self.solve(failed, tie, branchRoot, isolator, state, cold)
-			self.cache[key] = (ok, detail)
-		ok, detail = self.cache[key]
+			self.cache[key] = self.solve(failed, tie, branchRoot, isolator, state, cold)
+		ok, detail, limit = self.cache[key]
 		if not ok:
+			if why is not None:
+				why['limit'] = limit
 			_addNote(notes, f'Tie {tie["name"]} cannot pick up the loads below {self.feeder.label(isolator)}{detail}')
 		return ok
 
@@ -6545,7 +6653,8 @@ class PowerFlowExtent(ZoneExtent):
 
 	def solve(self, failed, tie, branchRoot, isolator, state, cold=False):
 		''' Snapshot power flow with the failed and isolating elements out and the tie in, returning (restores the branch?, why
-		not). Why not is the rest of the note tieWorks writes after "Tie ... cannot pick up the loads below" and the isolating
+		not, the limit it passes). The limit is None when it restores the branch, ('settle',) when the solve does not settle,
+		('dead', bus), ('voltage', bus, its per-unit voltage) or ('loading', element, its percent of its emergency rating). Why not is the rest of the note tieWorks writes after "Tie ... cannot pick up the loads below" and the isolating
 		element's name, so it opens with its own colon or comma. With cold the branch's loads draw COLD_LOAD_FACTOR times their
 		power. A solve that does not settle refuses the restoration, one that runs out of OpenDSS's iterations a solution
 		(converged, as run keeps it) and one that runs out of its control rounds, which OpenDSS reports as an error. Any other
@@ -6573,7 +6682,7 @@ class PowerFlowExtent(ZoneExtent):
 			volts, capacity = self.run(tree, f'tiecheck_{run}', folder=TIE_CHECK_DIR)
 		except Exception as e:
 			if 'max control iterations exceeded' in str(e).lower():
-				return False, f': the power flow failed ({e}).'
+				return False, f': the power flow failed ({e}).', ('settle',)
 			tieWords = (f'the circuit\'s own tie {feeder.label(tie["element"])}' if tie['element'] else
 				f'the new tie from {tie["vertices"][0].split("#")[0]} to {tie["vertices"][1].split("#")[0]}')
 			raise Exception(f'OpenDSS cannot carry out a command of tie check {run}, the circuit with {feeder.label(failed)} failed, {feeder.label(isolator)} open and {tieWords} '
@@ -6581,7 +6690,7 @@ class PowerFlowExtent(ZoneExtent):
 				f'{RUNTIME_DIR}/{TIE_CHECK_DIR}. Check the circuit in the circuit editor, and if it is right, report the error with the run\'s inputs.') from None
 		if not self.converged:
 			limit = int(opendss.dss.Solution.MaxIterations())
-			return False, f', since its power flow does not converge within the {limit} iteration{"s" if limit != 1 else ""} a solution OpenDSS allows.'
+			return False, f', since its power flow does not converge within the {limit} iteration{"s" if limit != 1 else ""} a solution OpenDSS allows.', ('settle',)
 		# Each bus's worst phase (busVoltages). Missing buses are out.
 		buses = self.busVoltages(volts)
 		branch = sorted({feeder.loads[l]['vertex'].split('#')[0] for l in feeder.loadsBelow(branchRoot)})
@@ -6589,20 +6698,20 @@ class PowerFlowExtent(ZoneExtent):
 		coldly = f' with the branch\'s loads at {COLD_LOAD_FACTOR:g} times their power {coldReason()}' if cold else ''
 		for bus in branch:
 			if bus not in buses.index:
-				return False, f': bus {bus} is not in the solution.'
+				return False, f': bus {bus} is not in the solution.', ('dead', bus)
 			row = buses.loc[bus]
 			if row['base'] <= 0:
 				if row['volts'] <= 1.0:
-					return False, f': bus {bus} is not energized.'
+					return False, f': bus {bus} is not energized.', ('dead', bus)
 			elif row['pu'] < 0.05:
-				return False, f': bus {bus} is not energized.'
+				return False, f': bus {bus} is not energized.', ('dead', bus)
 			elif row['pu'] < self.minRestoredPu:
-				return False, f': bus {bus} would sit at {row["pu"]:.3f} pu (minimum {self.minRestoredPu:g}){coldly}.'
+				return False, f': bus {bus} would sit at {row["pu"]:.3f} pu (minimum {self.minRestoredPu:g}){coldly}.', ('voltage', bus, float(row['pu']))
 		loading = self.loading(capacity)
 		overloaded = sorted(((pct, name) for name, pct in loading.items() if pct > self.maxLoadingPct and pct > self.baseLoading.get(name, 0.0) + 1.0), reverse=True)
 		if overloaded:
-			return False, f': {overloaded[0][1]} would carry {overloaded[0][0]:.0f}% of its emergency rating (maximum {self.maxLoadingPct:g}%){coldly}.'
-		return True, ''
+			return False, f': {overloaded[0][1]} would carry {overloaded[0][0]:.0f}% of its emergency rating (maximum {self.maxLoadingPct:g}%){coldly}.', ('loading', overloaded[0][1], float(overloaded[0][0]))
+		return True, '', None
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -7882,7 +7991,8 @@ class GroupOutcome:
 	head, kW, the ties' names)], LoadStatus.lends), and with a record of outages every load's stretches (stretches, [(outage
 	id, load, the start of the timeline, the stretch's start and end in minutes from it, kind, a year)], Evaluator._carried,
 	recordStretches). sums, set by Evaluator.close(), adds the rows up, with the crews
-	priced. '''
+	priced. ways holds why each case of the group went as it did, recorded only for a state that explains itself and None else
+	(Evaluator.explained). '''
 
 	def __init__(self, outages):
 		''' Start the outcome of a group of outages with empty sums. '''
@@ -7902,6 +8012,7 @@ class GroupOutcome:
 		self.lends = []
 		self.stretches = []
 		self.sums = None
+		self.ways = None
 
 
 class Result:
@@ -8302,6 +8413,8 @@ class Evaluator:
 		return its GroupOutcome, each case of its outages weighted by its probability. '''
 		outages = [self.outages.byId[outageId] for outageId in self.groups[index]]
 		out = GroupOutcome(outages)
+		if state.explaining:
+			out.ways = []
 		# Every outage's cases, the line work's and the guards' (lineWorkCases) and then the engine's for each, [(probability,
 		# the outage as it then is, its status)]. Overlapping outages that line work or guards prevent only some of the time are
 		# simulated in every combination of their cases, and past MAX_GROUP_COMBINATIONS combinations the group's outages get no
@@ -8353,12 +8466,16 @@ class Evaluator:
 			row['repair_cost'] += probability * self.costs.utility.repair(outage)
 		# One outage goes without a timeline, but for a dated one in a run with islands, whose windows the timeline keeps.
 		islands = [(system, loads) for system, loads in served if isinstance(system, IslandSystem)]
+		acts = None if out.ways is None else []
 		if len(happened) == 1 and (not islands or happened[0].start is None):
 			outage = happened[0]
-			outcomes, capped = self.outcomes(statuses[outage.id], outage, served)
+			outcomes, capped = self.outcomes(statuses[outage.id], outage, served, acts)
 			out.capped += capped
 			for p, stretches, gallons in outcomes:
 				self._record(out, [(load, start, end, outage, kind) for load, start, end, kind in stretches], probability * p, {outage.id: gallons}, {outage.id: outage.minutes}, outage.start)
+			if acts is not None:
+				out.ways.append({'probability': probability, 'outages': happened, 'statuses': statuses, 'offset': {outage.id: 0.0}, 'acts': acts,
+					'outcomes': [(p, [(load, start, end, outage, kind) for load, start, end, kind in stretches]) for p, stretches, _ in outcomes]})
 			return {}
 		# Several outages on one timeline, in minutes from the first one's start.
 		t0 = min(e.start for e in happened)
@@ -8393,6 +8510,9 @@ class Evaluator:
 				continue
 			blocks = {l: [(a, b) for a, b, _ in merged.get(l, []) if b - a > self.momentaryMinutes] for l in loads if l not in failedLoads}
 			blocks = {l: spans for l, spans in blocks.items() if spans}
+			if acts is not None:
+				acts += [BackupAct(system.key, found[0].id, l, 'failed' if l in failedLoads else 'acts' if any(a <= x and y <= b for a, b in blocks.get(l, ())) else 'short', None)
+					for l in loads for x, y, found in causes.get(l, ())]
 			if not blocks:
 				continue
 			first, last = min(a for spans in blocks.values() for a, _ in spans), max(b for spans in blocks.values() for _, b in spans)
@@ -8401,15 +8521,19 @@ class Evaluator:
 			covers.append((first, set(blocks), self.backup.coverage(system, sorted(blocks), last - first, startHour, outWhen), system))
 		combinations, capped = self._combinations(covers)
 		out.capped += capped
-		islandCover, windows = self._islandCover(islands, happened, t0, causes, merged, windows or {})
+		islandCover, windows = self._islandCover(islands, happened, t0, causes, merged, windows or {}, acts)
+		if acts is not None:
+			out.ways.append({'probability': probability, 'outages': happened, 'statuses': statuses, 'offset': offset, 'acts': acts, 'outcomes': []})
 		for p, cutoffs, gallons in combinations:
 			rows = [(load, x, y, credited, kind) for load, parts in merged.items() for a, b, e in parts for x, y, kind, credited in (
 				self._ridden(a, b, e, *islandCover[load], cutoffs.get(load)) if load in islandCover else [stretch + (e,) for stretch in self._carried(a, b, cutoffs.get(load))])]
 			# Fuel goes to the outage that started each system's run.
 			self._record(out, rows, probability * p, {happened[0].id: gallons}, {e.id: offset[e.id] + e.minutes for e in happened}, t0)
+			if acts is not None:
+				out.ways[-1]['outcomes'].append((p, rows))
 		return windows
 
-	def _islandCover(self, islands, happened, t0, causes, merged, windows):
+	def _islandCover(self, islands, happened, t0, causes, merged, windows, acts=None):
 		''' What the islands do for their loads in one case of dated outages, as ({load: (the intervals the island carries it, the
 		intervals it cannot with the outage that keeps it from doing so)}, the islands' backup windows after the case), in minutes
 		from t0. islands is [(system, the loads it carries)], causes each load's intervals out with their outages and merged its
@@ -8420,7 +8544,8 @@ class Evaluator:
 		  first such outage and lasts the island's hours for the hour that outage starts in. An outage that starts before the
 		  outages that use the window have all ended, or just as they end, shares it, since the island then has no time to
 		  recharge or refuel, and any gap starts a new window. windows is {system key: (the window's start, the latest end of its
-		  outages)}. '''
+		  outages)}.
+		acts, a list, gets what each island does for each load an outage interrupts and why (BackupAct), None for none. '''
 		cover, windows = {}, dict(windows)
 		for system, loads in islands:
 			parts = []
@@ -8429,6 +8554,10 @@ class Evaluator:
 				for x, y, found in causes.get(load, ()) if sustained else ():
 					if any(a <= x and y <= b for a, b in sustained):
 						parts.append((load, x, y, found[0], next((e for e in found[::-1] if system.holds(e) or load in e.elements), None)))
+					elif acts is not None:
+						acts.append(BackupAct(system.key, found[0].id, load, 'short', None))
+				if acts is not None and not sustained:
+					acts += [BackupAct(system.key, found[0].id, load, 'short', None) for _, _, found in causes.get(load, ())]
 			start, end = windows.get(system.key, (None, None))
 			using, cutoffs = {e.id for _, _, _, e, failed in parts if failed is None}, {}
 			for e in happened:
@@ -8437,6 +8566,8 @@ class Evaluator:
 					cutoffs[e.id] = (start - t0).total_seconds() / 60.0 + system.minutesFrom(start)
 			if start is not None:
 				windows[system.key] = (start, end)
+			if acts is not None:
+				acts += [BackupAct(system.key, e.id, load, 'acts', start) if failed is None else BackupAct(system.key, e.id, load, *system.cause(failed, load)) for load, _, _, e, failed in parts]
 			for load, x, y, e, failed in parts:
 				carried, kept = cover.setdefault(load, ([], []))
 				if failed is not None:
@@ -8592,19 +8723,24 @@ class Evaluator:
 			out.extent[outage.id][load] += weight * minutes
 			out.interruptions.append((outage.id, load, minutes, count, weight))
 
-	def outcomes(self, status, outage, served):
+	def outcomes(self, status, outage, served, acts=None):
 		''' ([(probability, the stretches [(load, start, end, kind)], {system key: gallons})], whether the backup outcomes were
 		capped) for one outage: the extent engine's status, with the loads that backup systems serve carried for as long as
 		each system lasts, after its generator's takeover (out for GENERATOR_TAKEOVER_MINUTES at the start of every sustained
 		interruption it rides through, a momentary interruption), each interruption split as _carried splits it, and the fuel
 		each system burns. A system's cover depends on the hour the outage starts, so an outage without a start time has
 		several outcomes (_combinations caps their combinations). An island gives no cover when a failed component of the outage
-		lies inside it. '''
+		lies inside it. acts, a list, gets what each system does for each load the outage interrupts and why (BackupAct), None
+		for none. '''
 		covers = []
 		for system, loads in served:
 			if isinstance(system, IslandSystem) and system.holds(outage):
+				if acts is not None:
+					acts += [BackupAct(system.key, outage.id, l, *system.cause(outage, l)) for l in status.minutes if l in loads]
 				continue
 			out = {l: m for l, m in status.minutes.items() if l in loads and l not in outage.elements and m > self.momentaryMinutes}
+			if acts is not None:
+				acts += [BackupAct(system.key, outage.id, l, 'acts' if l in out else 'failed' if l in outage.elements else 'short', None) for l in status.minutes if l in loads]
 			if out:
 				start = _hourOfYear(outage.start) if outage.start is not None else None
 				covers.append((0.0, set(out), system.coverage(max(out.values()), outage.start) if isinstance(system, IslandSystem)
@@ -8736,6 +8872,21 @@ class Evaluator:
 		t['customer_hours_of_loads_with_generators_avoided'] = existingResult.totals['customer_hours_of_loads_with_generators'] - generatorHours
 		result.detailed = True
 		return result
+
+	def explained(self, result):
+		''' Why each outage of a Result went as it did, group by group, as [(the ids of the group's outages, its ways), ...], one group
+		at a time. It simulates the Result's portfolio again with the engine and the evaluator recording why they decide as they do
+		(NetworkState.explaining), so the search, which tries thousands of portfolios, records nothing. The numbers it finds are the
+		Result's and it changes none of them. A way is one case of the group, {probability, the times a year it happens, outages, the
+		outages that happen in it with the components that fail, statuses, each one's LoadStatus with its story, offset, when each
+		starts in minutes on the case's timeline, acts, what the backup systems do (BackupAct), outcomes, [(probability, [(load,
+		start, end, the outage credited, kind), ...]), ...], the loads' stretches for each outcome of the backup systems, as _record
+		reads them}. '''
+		state = result.portfolio.state(self.feeder)
+		state.explaining = True
+		served = [(system, self.servedLoads(system)) for system in state.backups] + state.islands
+		for i, group in enumerate(self.groups):
+			yield group, self._groupOutcome(i, state, served).ways
 
 	def addEconomics(self, result, existingResult):
 		''' Cost side: upfront cost; the yearly cost (annual_cost, the upfront cost spread over each upgrade's life plus maintenance,
@@ -10330,7 +10481,11 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			'to the four decimals the row shows.']
 			+ ([f'An underground failure that happens only once its span is undergrounded is listed on the {names.upgraded} tab alone, when the circuit upgrades underground '
 			'its span.'] if p['outageSource'] == 'rates' else [])
-			+ [loadsColumns, f'The numbers of every outage on {names.theExisting} and on {names.theUpgraded} are in existing_vs_upgraded_outages.csv.'],
+			+ [f'Outage time explanation says why the outage put out the loads it did and how they came back on the tab\'s circuit, and on the {names.upgraded} tab also what the circuit '
+			'upgrades did. It is written from what the model records as it decides each outage, which device clears the fault, which loads wait for the repair or come back by switching, and what '
+			f'{names.anIsland}, a generator or a tie does or why it does nothing.',
+			f'In Outage time explanation {names.anIsland} or a generator that serves a load the outage interrupts, and a tie, new or the circuit\'s own, that reaches loads the outage cut off, has a sentence even '
+			'when it changes nothing, which says why. Every other upgrade has one only in an outage it changes.', loadsColumns, f'The numbers of every outage on {names.theExisting} and on {names.theUpgraded} are in existing_vs_upgraded_outages.csv.'],
 		# The bill of materials holds every upgrade of the circuit upgrades, the custom user upgrades' included. The note on the
 		# column "Up-front cost at 7% discount rate over lifespan / yr" gives the run's rate in the column's name and an example
 		# at that rate.
@@ -10383,6 +10538,14 @@ def timeWords(minutes):
 		return f'{math.floor(minutes + 0.5 + 1e-6):,} min'
 	return f'{minutes / 60:,.1f} h'
 
+def thresholdWords(minutes):
+	''' The Momentary Threshold in the page's words, exactly, since an outage a little longer or shorter than it reads another
+	way. A whole number of minutes reads in minutes, as "5 min", and any other in seconds, as "200 s", with the decimals of a
+	second it has, to a thousandth. Every other time is in timeWords' words. '''
+	if abs(minutes - round(minutes)) < 1e-6:
+		return f'{round(minutes):,} min'
+	return f'{minutes * 60:,.3f}'.rstrip('0').rstrip('.') + ' s'
+
 def hoursWords(minutes, decimals=1):
 	''' A time in hours, as "10.8 h", which is how the page writes every customer outage time, so that one unit runs down a
 	column. The minutes are first rounded to the decimals the outputs give the page (OUTAGE_ROW_DECIMALS), so that the page's
@@ -10392,9 +10555,9 @@ def hoursWords(minutes, decimals=1):
 def costTooltips(p):
 	''' The hover texts of the columns of the Annual outage costs section's two charts, one for each part of the customers' and
 	the utility's cost of outages a year, keyed as the parts of expectedCosts are, the same text on a part's existing circuit
-	column and its upgraded circuit column. Two quote the run's Momentary Threshold by timeWords. The page adds each column's
+	column and its upgraded circuit column. Two quote the run's Momentary Threshold (thresholdWords). The page adds each column's
 	dollars under the text. The help page holds what each part counts and how it is priced. '''
-	threshold = f'the Momentary Threshold ({timeWords(p["momentaryMinutes"])} in this run)'
+	threshold = f'the Momentary Threshold ({thresholdWords(p["momentaryMinutes"])} in this run)'
 	return {
 		'sustained': f'What interruptions longer than {threshold} cost the customers a year.',
 		'momentary': f'What interruptions up to {threshold} cost the customers a year.',
@@ -10434,8 +10597,8 @@ def restorationWords(minutes, ends, momentaryMinutes, fed=0.0, takeover=0.0, ran
 	- Any other load that waits for the repair in any case reads "Out 4.9 h, until repair", rank 2.
 	- Any other load that switching brings back in a case and that never waits for the repair reads "Out 60 min, until
 	  switched on", rank 1.
-	- A load whose interruptions are momentary in every case reads the Momentary Threshold by timeWords and then "or less",
-	  as "5 min or less" and "60 s or less", rank 0.
+	- A load whose interruptions are momentary in every case reads the Momentary Threshold exactly (thresholdWords) and then
+	  "or less", as "5 min or less" and "200 s or less", rank 0.
 	Equal minutes in other words are two values. "until repair" sorts above "until switched on", and at the same minutes and
 	end the row of a load a generator carries sorts above the row of a load none carries, two such rows by their time fed.
 	outageResilienceColorModal.js sorts the words by the same key. A load without an end is an error. '''
@@ -10454,7 +10617,7 @@ def restorationWords(minutes, ends, momentaryMinutes, fed=0.0, takeover=0.0, ran
 			shown = timeWords(minutes - takeover)
 			return f'Fed {shownFed} by {feeds}, then out {shown}, {words}', (given(shown), rank, given(shownFed))
 		return f'Fed {shownFed} by {feeds}, {words}', (0.0, rank, given(shownFed))
-	shown = timeWords(momentaryMinutes if end == 'momentary' else minutes)
+	shown = thresholdWords(momentaryMinutes) if end == 'momentary' else timeWords(minutes)
 	text = f'{shown} {words}' if end == 'momentary' else f'Out {shown}, {words}'
 	return text, (given(shown), rank, 0.0)
 
@@ -11023,6 +11186,394 @@ def outageCalculation(outage, existingResult, result, momentaryMinutes, names=OW
 		lines.append(f'x {frequencyShare(ratio)} as often as on {names.theExisting} = {hoursWords(customerMinutes * ratio)}')
 	return lines
 
+# An outage that can go more than one way is explained way by way up to this many ways, the likeliest first.
+EXPLAINED_WAYS = 4
+# A sentence of an explanation names at most this many things before it says how many more there are.
+EXPLAINED_NAMES = 5
+
+class Explainer:
+	''' The outage time explanations of one Result, a text for each outage that says in plain sentences why the outage put out the
+	loads it did, how they came back and what each circuit upgrade did (texts), for the page's Outage time explanation columns
+	and existing_vs_upgraded_outages.csv. It writes them from the reasons the engine and the evaluator record where they decide
+	(Evaluator.explained), in this order:
+	- the device that clears each fault and why that one (faultSentences),
+	- how many loads lose power and how they come back (backSentences), and what an outage that overlaps this one does to them
+	  (overlapSentences),
+	- what the islands and the generators do for the loads they serve, or why they do nothing (backupSentences),
+	- why a tie, new or the circuit's own, restores nothing for loads it could reach (tieSentences), and
+	- how every other circuit upgrade that changes the outage changes it and how often the outage still happens
+	  (upgradeSentences).
+	An outage that can go more than one way has the first four for each way, with the share of the outages that go it. An
+	upgrade that has nothing to do with the outage's loads has no sentence. options are the circuit upgrades in the order they
+	went in, with their reasons and the dollars they save on each outage (pickOrderShares), all empty for the existing circuit. '''
+
+	def __init__(self, evaluator, result, existingResult, options=(), reasons=(), saved=None):
+		''' Make the explainer of a Result, with the existing circuit's to compare how often an outage happens. '''
+		self.evaluator, self.feeder, self.result, self.existingResult = evaluator, evaluator.feeder, result, existingResult
+		self.options, self.reasons, self.saved = list(options), list(reasons), saved
+		self.names = self.feeder.names
+		self.momentaryMinutes = evaluator.momentaryMinutes
+		self.state = result.portfolio.state(self.feeder)
+		upgrades = result.portfolio.upgrades
+		self.newDevices = result.portfolio.devices()
+		self.islands = {m.system.key: m for m in upgrades if isinstance(m, Island)}
+		self.ties = {tie['key']: tie for tie in self.state.ties}
+
+	# Words.
+
+	def label(self, element):
+		''' The name of an element, a load or a tie's bus on the page. '''
+		return self.feeder.label(element)
+
+	def loadWords(self, loads, more=False):
+		''' Some loads as a sentence's subject, "All 5 loads", "3 loads" or "1 load (load_2029)", with more "Another 3 loads". '''
+		loads = list(loads)
+		if len(loads) == 1:
+			return f'{"1 other" if more else "1"} load ({self.label(loads[0])})'
+		if more:
+			return f'{len(loads)} other loads'
+		return f'{"All " if len(loads) == len(self.feeder.loads) else ""}{len(loads):,} loads'
+
+	def someNames(self, names):
+		''' Names joined by commas and "and", the first EXPLAINED_NAMES of them. '''
+		names = list(names)
+		return _inWords(names if len(names) <= EXPLAINED_NAMES else names[:EXPLAINED_NAMES] + [f'{len(names) - EXPLAINED_NAMES:,} more'])
+
+	def device(self, element):
+		''' A device with its type and its place, "the new recloser at l_1_2", or "the source" for None. '''
+		if element is None:
+			return 'the source'
+		if self.feeder.isServiceTransformer(element) and self.state.devices[element] == 'fuse':
+			return f'the fuse of service transformer {self.label(element)}'
+		assumed = ' the model assumes' if element in self.feeder.assumedBreakers and element not in self.newDevices else ''
+		return f'the {"new " if element in self.newDevices else ""}{self.state.devices[element]}{assumed} at {self.label(element)}'
+
+	def tie(self, key):
+		''' A tie by its line on the circuit or by its two buses, "tie_1_2" or "the tie bus1 to bus2". '''
+		tie = self.ties[key]
+		return f'the tie {self.label(tie["element"])}' if tie['element'] else f'the tie {" to ".join(vertex.split("#")[0] for vertex in tie["vertices"])}'
+
+	# The texts.
+
+	def texts(self):
+		''' {outage id: its explanation}, for every outage. '''
+		texts = {}
+		for group, ways in self.evaluator.explained(self.result):
+			for outageId in group:
+				texts[outageId] = self.text(self.evaluator.outages.byId[outageId], [way for way in ways if any(e.id == outageId for e in way['outages'])])
+		return texts
+
+	def text(self, outage, ways):
+		''' One outage's explanation, from the ways it can go. '''
+		label, circuit = self.label(outage.element), self.names.theExisting if self.result is self.existingResult else self.names.theUpgraded
+		if outage.requires is not None and not ways:
+			return f'This failure needs cable at {label}, which is overhead on {circuit}, so the outage does not happen.'
+		# Ways that read alike, as when only another outage goes otherwise, are one.
+		read = collections.Counter()
+		for way in ways:
+			final = next(e for e in way['outages'] if e.id == outage.id)
+			spared = [self.label(x) for x in outage.elements if x not in final.elements]
+			sentences = ([f'The upgrades keep {_inWords(spared)} from failing.'] if spared else []) + self.waySentences(final, way)
+			read[' '.join(sentences)] += way['probability']
+		found = read.most_common()
+		if len(found) == 1:
+			sentences = [found[0][0]]
+		elif found:
+			total, shown = sum(read.values()), found[:EXPLAINED_WAYS]
+			sentences = [f'This outage can go {len(found)} ways.'] + [f'In {100 * p / total:.3g}% of the cases: {text}' for text, p in shown]
+			if len(found) > len(shown):
+				sentences.append(f'The other {len(found) - len(shown)} ways make up {100 * sum(p for _, p in found[EXPLAINED_WAYS:]) / total:.3g}% of the cases.')
+		else:
+			sentences = []
+		if outage.requires is not None:
+			sentences.insert(0, f'This is a failure of the new cable at {label}, so it does not happen on {self.names.theExisting}.')
+		return ' '.join(sentences + self.upgradeSentences(outage))
+
+	def waySentences(self, outage, way):
+		''' The sentences of one way an outage can go, outage being the outage as it then is. '''
+		status = way['statuses'][outage.id]
+		minutesOut = status.minutes
+		if not minutesOut:
+			return self.faultSentences(outage, status) + ['No load loses power.']
+		# What each load's stretches credited to the outage come to, {load: {(minutes carried, whether the cover ends first, whether
+		# another outage cuts it): the probability}}, for the loads a backup system carries or tries to.
+		covered = collections.defaultdict(collections.Counter)
+		acting = {act.load for act in way['acts'] if act.outage == outage.id and act.code == 'acts'}
+		for p, rows in way['outcomes'] if acting else ():
+			byLoad = collections.defaultdict(list)
+			for load, start, end, credited, kind in rows:
+				if credited.id == outage.id and load in acting and end > start:
+					byLoad[load].append((start, end, kind))
+			for load, stretches in byLoad.items():
+				kinds = {kind for _, _, kind in stretches}
+				cut = 'out' in kinds or max(end for _, end, _ in stretches) < way['offset'][outage.id] + minutesOut[load] - 1e-6
+				if kinds != {'out'}:
+					covered[load][(round(sum(end - start for start, end, kind in stretches if kind == 'fed'), 2), 'ranOut' in kinds, cut)] += p
+		# The loads that another outage of the way had out already, {load: that outage's id}, whose time without power counts there.
+		start, elsewhere = way['offset'][outage.id], {}
+		if len(way['outages']) > 1:
+			rows = [row for _, outcome in way['outcomes'] for row in outcome if row[0] in minutesOut]
+			credited = {load for load, _, _, e, _ in rows if e.id == outage.id}
+			elsewhere = {load: e.id for load, x, y, e, _ in rows if load not in credited and x <= start < y}
+		return (self.faultSentences(outage, status) + self.backSentences(outage, status, covered, elsewhere) + self.overlapSentences(outage, way, elsewhere) + self.backupSentences(outage, way, covered)
+			+ self.tieSentences(outage, status))
+
+	def faultSentences(self, outage, status):
+		''' What clears each fault of an outage and why that device, a sentence for the faults one device clears in one way. '''
+		sentences, together = [], collections.defaultdict(list)
+		for fault in status.story['faults']:
+			together[(fault['device'], fault['action'])].append(fault['failed'])
+		for (device, action), failed in together.items():
+			where, faults = _inWords(self.label(x) for x in failed), 'faults' if len(failed) > 1 else 'fault'
+			what = _capital(self.device(device)) if action != 'below' else ''
+			if action == 'below':
+				sentences.append(f'Only the loads below {where} lose power, since Outage Extent is on downstream only.')
+			elif action == 'clears' and device is None:
+				sentences.append(f'The source clears the {faults}, since no protective device lies between {_inWords((self.label(x) for x in failed), "or")} and the source.')
+			elif action == 'clears':
+				sentences.append(f'{what} clears the {faults}, ' + ('since it protects the failed component itself.' if failed == [device] else f'since it is the nearest protective device above {where}.'))
+			elif action == 'recloses' and device is None:
+				sentences.append(f'The source clears the temporary {faults}, since no breaker or recloser lies between {_inWords((self.label(x) for x in failed), "or")} and the source.')
+			elif action == 'recloses':
+				sentences.append(f'{what} clears the temporary {faults} by opening and closing again, since it is the nearest breaker or recloser above {where}.')
+			elif action == 'blows':
+				sentences.append(f'{what} blows on the temporary {faults}, since it is the nearest protective device above {where}.')
+			else:
+				sentences.append(f'{what} clears the temporary {faults} and stays open, since it is the nearest breaker or recloser above {where} and does not reclose with at least '
+					f'{UNDERGROUND_SHARE:.0%} of its zone on cable.')
+		return sentences
+
+	def backSentences(self, outage, status, covered, elsewhere):
+		''' How many loads an outage puts out and how they come back, a sentence for the loads that come back in the same way at the
+		same time. The loads a backup system carries (covered) are only counted, since backupSentences says the rest, and the
+		loads another outage had out already (elsewhere) are left to overlapSentences. '''
+		back, minutesOut, ways = status.story['back'], status.minutes, collections.defaultdict(list)
+		tripped = {fault['above']['device']: fault for fault in status.story['faults'] if fault['above'] is not None}
+		for load in minutesOut:
+			if load not in covered and load not in elsewhere:
+				ways[(back[load], minutesOut[load])].append(load)
+		# The loads that a reclosing device puts out as it trips before the device that clears the fault, told last.
+		above = {key: loads for key, loads in ways.items() if key[0][0] in ('blink', 'crew') and key[0][1] in tripped}
+		first = [(key, ways[key]) for key in sorted(ways, key=lambda key: (key[0][0] not in ('failed', 'repair'), key[1])) if key not in above]
+		sentences = []
+		if covered or len(first) > 1:
+			count = list(covered) + [load for _, loads in first for load in loads]
+			sentences.append(f'{self.loadWords(count)} {"loses" if len(count) == 1 else "lose"} power.')
+		for (how, minutes), loads in first:
+			who, one, time = self.loadWords(loads), len(loads) == 1, timeWords(minutes)
+			come, be = 'comes' if one else 'come', 'is' if one else 'are'
+			if how[0] == 'failed':
+				sentences.append(f'{_capital(_inWords(f"load {self.label(load)}" for load in loads))} failed and ' + (f'{"loses" if one else "lose"} power for {time}.' if outage.isMomentary(self.momentaryMinutes)
+					else f'{be} out until the repair.'))
+			elif how[0] == 'repair':
+				sentences.append(f'{who} {be} out until the repair.')
+			elif how[0] == 'switch':
+				device = self.device(how[1])
+				sentences.append(f'{who} {come} back after {time}, once ' + (f'a crew opens {device}.' if how[2] else f'{device} opens by remote control.'))
+			elif how[0] == 'tie':
+				sentences.append(f'{who} {come} back after {time} through {self.tie(how[1])}, once ' + {(True, True): f'a crew opens {self.device(how[2])} and closes the tie.',
+					(False, False): f'{self.device(how[2])} opens and the tie closes, both by remote control.', (True, False): f'a crew opens {self.device(how[2])} and the tie closes by remote control.',
+					(False, True): f'{self.device(how[2])} opens by remote control and a crew closes the tie.'}[how[3:]])
+			elif how[0] == 'crew':
+				kind = self.state.devices[how[1]]
+				sentences.append(f'{who} {be} out for {time}, until a crew ' + ('replaces the fuse.' if kind == 'fuse' else f'closes the {kind} again.'))
+			else:
+				sentences.append(f'{who} {"loses" if one else "lose"} power for {time}.')
+		for (how, minutes), loads in above.items():
+			fault = tripped[how[1]]
+			before = f'Before the {self.state.devices[fault["device"]]} {"opens" if self.state.devices[fault["device"]] == "sectionalizer" else "blows"}, {self.device(how[1])}'
+			who, one, time = self.loadWords(loads, more=bool(first or covered)), len(loads) == 1, timeWords(minutes)
+			who = who[0].lower() + who[1:]
+			if how[0] == 'blink':
+				sentences.append(f'{before} opens and closes again, so {who} {"loses" if one else "lose"} power for {time}.')
+			else:
+				sentences.append(f'{before} opens and stays open, since it does not reclose with at least {UNDERGROUND_SHARE:.0%} of its zone on cable, so {who} {"is" if one else "are"} '
+					f'out for {time}, until a crew closes it again.')
+		return sentences
+
+	def overlapSentences(self, outage, way, elsewhere):
+		''' What the outages that overlap this one do to its loads, whose time without power counts once. A load that another outage
+		put out first counts there (elsewhere, {load: that outage's id}), and a load can stay out past its own restoration because
+		of another one. '''
+		status, start = way['statuses'][outage.id], way['offset'][outage.id]
+		if len(way['outages']) == 1:
+			return []
+		sentences, minutesOut = [], status.minutes
+		for other, loads in _byValue(elsewhere).items():
+			which = f'{"the" if len(elsewhere) == len(minutesOut) and len(loads) == len(elsewhere) else "another"} ' if len(loads) == 1 else ''
+			which = f'{which}load ({self.label(loads[0])})' if len(loads) == 1 else f'{"all" if len(loads) == len(minutesOut) else "another"} {len(loads):,} loads'
+			sentences.append(f'Outage {other}, which overlaps this one, put {which} out first, so {"its" if len(loads) == 1 else "their"} time without power counts there.')
+		ends = collections.defaultdict(float)
+		for _, rows in way['outcomes']:
+			for load, _, end, credited, _ in rows:
+				if credited.id == outage.id:
+					ends[load] = max(ends[load], end)
+		longer = [load for load, end in ends.items() if end > start + minutesOut.get(load, 0.0) + 1e-6]
+		others = [e.id for e in way['outages'] if e.id != outage.id and way['offset'][e.id] <= start + outage.minutes and start <= way['offset'][e.id] + e.minutes]
+		if longer and others:
+			which = f'outage {others[0]}, which overlaps' if len(others) == 1 else f'outages {_inWords(others)}, which overlap'
+			sentences.append(f'{self.loadWords(longer)} {"stays" if len(longer) == 1 else "stay"} out longer because of {which} this one.')
+		return sentences
+
+	def backupSentences(self, outage, way, covered):
+		''' What the islands and the generators do for the loads the outage interrupts. A system that gives them no cover says why. '''
+		status, acts = way['statuses'][outage.id], collections.defaultdict(lambda: collections.defaultdict(dict))
+		minutesOut = status.minutes
+		# The faults inside an island that end its cover of a load, {(system, load): (component, the outage it fails in)}.
+		faults = {(act.system, act.load): act.fact for act in way['acts'] if act.code == 'inside' and act.fact[1] != outage.id}
+		for act in way['acts']:
+			if act.outage == outage.id and act.load in minutesOut:
+				acts[act.system][act.code][act.load] = act.fact
+		sentences, generators = [], collections.defaultdict(list)
+		for key, island in self.islands.items():
+			name, codes, served = _capital(f'{self.names.island} {island.name}'), acts.get(key, {}), len(island.served)
+			shed = [load for load in island.loads if load not in island.served and load in minutesOut]
+			own = lambda loads: 'its load' if served == 1 else f'its {served:,} loads' if len(loads) == served else f'{len(loads):,} of its {served:,} loads'
+			sentences += [f'{name} {phrase}' for phrase in self.coverPhrases(outage, status, codes, covered, {load: fault for (system, load), fault in faults.items() if system == key}, own)]
+			if shed and not codes.get('inside') and not (codes.get('short') and not codes.get('acts')):
+				one = len(shed) == 1
+				sentences.append(f'{name} sheds {self.loadWords(shed).lower() if len(shed) > 1 else self.loadWords(shed)}, which {"is" if one else "are"} not critical, so {"it stays" if one else "they stay"} out.')
+			# A window that another outage started leaves this one what is left of its hours.
+			starts = {start for start in codes.get('acts', {}).values() if start is not None and start != outage.start}
+			if starts and any(ranOut for load in codes['acts'] for _, ranOut, _ in covered.get(load, ())):
+				started = next(e for e in self.evaluator.outages if e.start in starts and e.id in {x.id for x in self.groupOf(outage)})
+				sentences.append(f'{name} shares its hours with outage {started.id}, which started first, so this outage has only what was left of them.')
+		for key, codes in acts.items():
+			if key not in self.islands:
+				for phrase in self.coverPhrases(outage, status, codes, covered, {}, lambda loads: 'its load'):
+					generators[phrase].append(next(iter(next(iter(codes.values())))))
+		for phrase, loads in generators.items():
+			places = self.someNames(self.label(load) for load in sorted(loads, key=_naturalKey))
+			sentences.append(f'The generator at {places} {phrase}' if len(loads) == 1 else f'Each of the generators at {places} {phrase}')
+		return sentences
+
+	def groupOf(self, outage):
+		''' The outages of an outage's group, which overlap or touch in time. '''
+		group = next(group for group in self.evaluator.groups if outage.id in group)
+		return [self.evaluator.outages.byId[outageId] for outageId in group]
+
+	def coverPhrases(self, outage, status, codes, covered, faults, own):
+		''' What one backup system does for its loads, the sentences without their subject, from the loads of each code of its acts,
+		what the loads' stretches come to (covered) and the faults of other outages inside it (faults, by load). own puts some of
+		its loads in words. '''
+		phrases, alike, minutesOut = [], collections.defaultdict(list), status.minutes
+		takeover = f'{GENERATOR_TAKEOVER_MINUTES * 60:g}-second takeover'
+		for load in codes.get('acts', {}):
+			if load in covered:
+				cut = any(cut and not ranOut for _, ranOut, cut in covered[load])
+				alike[(tuple(sorted(covered[load].items())), minutesOut[load] >= outage.minutes, faults.get(load) if cut else None)].append(load)
+		for (cases, untilRepair, fault), loads in alike.items():
+			one, end = len(loads) == 1, 'the repair' if untilRepair else 'switching brings ' + ('it' if len(loads) == 1 else 'them') + ' back'
+			then = f'{"it is" if one else "they are"} out until {end}'
+			total = sum(p for _, p in cases)
+			whole = sum(p for (_, ranOut, _), p in cases if not ranOut) / total
+			fed = sorted({minutes for (minutes, ranOut, _), _ in cases if ranOut})
+			forWhole = 'for the whole outage' if untilRepair else f'until {end}'
+			if fault is not None:
+				phrases.append(f'carries {own(loads)} after a {takeover}, but not during outage {fault[1]}, because {self.label(fault[0])}, which fails in it, is inside it.')
+			elif whole > 1 - 1e-9:
+				phrases.append(f'carries {own(loads)} {forWhole} after a {takeover}.')
+			elif whole < 1e-9 and fed[-1] <= 0:
+				phrases.append(f'gives {own(loads)} no cover, because it runs out within its {takeover}, so {then}.')
+			elif len(fed) == 1 and whole < 1e-9:
+				phrases.append(f'carries {own(loads)} for {timeWords(fed[0])} after a {takeover} and then runs out, so {then}.')
+			else:
+				lasts = timeWords(fed[0]) if timeWords(fed[0]) == timeWords(fed[-1]) else f'{timeWords(fed[0])} to {timeWords(fed[-1])}'
+				phrases.append(f'carries {own(loads)} after a {takeover}, ' + (f'{forWhole} in {100 * whole:.3g}% of the hours the outage can start in and for {lasts} in the others'
+					if whole >= 1e-9 else f'for {lasts} by the hour the outage starts in') + f'. Once it runs out, {then}.')
+		for (component, failedIn), loads in _byValue(codes.get('inside', {})).items():
+			phrases.append(f'gives no cover, because {self.label(component)} is inside it.' if failedIn == outage.id else
+				f'gives no cover during outage {failedIn}, because {self.label(component)}, which fails in it, is inside it.')
+		if codes.get('failed'):
+			phrases.append(f'gives {_inWords(f"load {self.label(load)}" for load in codes["failed"])} no cover, because {"the load itself" if len(codes["failed"]) == 1 else "the loads themselves"} failed.')
+		if codes.get('short') and not alike and not codes.get('inside'):
+			brief = 'the outage is not' if outage.isMomentary(self.momentaryMinutes) else f'{own(codes["short"])} {"is" if len(codes["short"]) == 1 else "are"} out no'
+			phrases.append(f'does not act, because {brief} longer than the Momentary Threshold of {thresholdWords(self.momentaryMinutes)}.')
+		return phrases
+
+	def tieSentences(self, outage, status):
+		''' Why a tie, new or the circuit's own, restores nothing for a part of the zone that it reaches and no tie restores, a
+		sentence for each code of TIE_REFUSALS. A tie that ends beside the fault is told only when nothing else says what it did. '''
+		sentences, beside, back = [], [], status.story['back']
+		restored = {self.feeder.loads[load]['vertex'] for load, how in back.items() if how[0] == 'tie'}
+		told = {how[1] for how in back.values() if how[0] == 'tie'}
+		for fault in status.story['faults']:
+			for refusal in fault['refused']:
+				code, branch, loads = refusal['code'], refusal['branch'], refusal['loads']
+				if not loads:
+					continue
+				if code == 'noSwitch':
+					beside.append(refusal)
+					continue
+				if any(self.feeder.isBelow(vertex, branch) for vertex in restored):
+					continue
+				told.add(refusal['tie'])
+				which = f'the {loads:,} load{"" if loads == 1 else "s"} below {self.label(refusal["isolator"])}'
+				tie, cold = _capital(self.tie(refusal['tie'])), f'{COLD_LOAD_FACTOR:g} times'
+				who = f'{tie} cannot pick up {which}, because'
+				if code == 'slow':
+					_addNote(sentences, f'{tie} cannot bring {which} back sooner, because switching to it would take {timeWords(refusal["minutes"])} and the repair is done by then.')
+				elif code == 'farOut':
+					_addNote(sentences, f'{who} the outage takes out its other end, {refusal["end"].split("#")[0]}, too.')
+				elif code == 'spare':
+					_addNote(sentences, f'{who} they draw {refusal["kw"]:,.0f} kW {"at peak" if refusal["peak"] else "at the start of the outage"}' + (f', and {cold} that when they come back after a '
+						'long outage' if refusal['cold'] else '') + f', more than its {refusal["spare"]:,.0f} kW of spare capacity.')
+				elif code == 'trips':
+					phase = refusal['side'] == 'phase'
+					drawing = f'With the loads drawing {cold} their usual power after a long outage, it' if refusal['cold'] and phase else 'It'
+					_addNote(sentences, f'{who} they would trip {self.device(refusal["device"])}. {drawing} would {"carry" if phase else "see"} {refusal["amps"]:,.1f} A{"" if phase else " of leftover current"} '
+						f'at the peak {PROTECTION_GROWTH_YEARS} years out, over the limit of {RECEIVING_PICKUP_SHARE if phase else RECEIVING_GROUND_SHARE:.0%} of its {refusal["pickup"]:g} A '
+						f'{"phase" if phase else "ground"} pickup.')
+				else:
+					_addNote(sentences, f'{who} the power-flow check fails. {"With the loads drawing " + cold + " their usual power after a long outage" if refusal["cold"] else "With the tie closed"}, '
+						f'{self.limitWords(*refusal["limit"])}.')
+		ends = {refusal['tie']: refusal['end'].split('#')[0] for refusal in beside if refusal['tie'] not in told}
+		if len(ends) == 1:
+			key, end = next(iter(ends.items()))
+			sentences.append(f'{_capital(self.tie(key))} restores nothing, because no switch isolates {end} from the fault.')
+		elif ends:
+			sentences.append(f'{_capital(self.someNames(self.tie(key) for key in ends))} restore nothing, because no switch isolates their ends at {self.someNames(dict.fromkeys(ends.values()))} from the fault.')
+		return sentences
+
+	def limitWords(self, limit, *facts):
+		''' The limit of the power-flow check a tie restoration passes, as PowerFlowExtent.solve gives it, in words. '''
+		engine = self.evaluator.engine
+		if limit == 'settle':
+			return 'the voltages do not settle'
+		if limit == 'dead':
+			return f'bus {facts[0]} would get no power'
+		if limit == 'voltage':
+			return f'bus {facts[0]} would sit at {facts[1]:.3f} pu, under the Minimum Restored Voltage of {engine.minRestoredPu:g} pu'
+		kind, _, name = facts[0].partition('.')
+		return f'{kind} {self.feeder.labels.get(facts[0], name)} would carry {facts[1]:,.0f}% of its emergency rating, over the Maximum Loading of {engine.maxLoadingPct:g}%'
+
+	def upgradeSentences(self, outage):
+		''' How the circuit upgrades other than the islands and generators change an outage, in the words of the Cost reduction by
+		upgrade table (REASON_WORDS), and how often the outage still happens (frequencyNote). '''
+		sentences = []
+		lower = frequencyNote(outage, self.existingResult, self.result, self.names) if self.result is not self.existingResult else None
+		for i, option in enumerate(self.options):
+			if any(isinstance(m, (Island, BackupDER)) for m in option.upgrades):
+				continue
+			reasons, lines = self.reasons[i].get(outage.id, set()), [partLine(self.feeder, option, m) for m in option.upgrades]
+			what, one = _inWords(lines[:1] + [line[0].lower() + line[1:] for line in lines[1:]]), len(lines) == 1
+			if self.saved.at[outage.id, i] < -TABLE_MIN_CREDIT:
+				sentences.append(f'{what} raise{"s" if one else ""} the cost of this outage.')
+			elif reasons:
+				words = reasonText(reasons)
+				# An upgrade can spare a load some of the time while the outage happens as often as before.
+				if 'lessOften' in reasons and lower is None:
+					words = words.replace(REASON_WORDS['lessOften'], 'by interrupting some loads less often')
+				sentences.append(f'{what} help{"s" if one else ""} {words}.')
+		return sentences + ([lower] if lower is not None else [])
+
+def _byValue(found):
+	''' A dict's keys by their value, {value: [key, ...]}. '''
+	byValue = {}
+	for key, value in found.items():
+		byValue.setdefault(value, []).append(key)
+	return byValue
+
 def outageTableRows(feeder, outage):
 	''' The rows of the table under the restoration times map for one outage, one per failed component, its cause in words (causeWords), the outage's start and end as the Outage log writes them, the
 	component's name and its type's code (failedTypes), with the names a click on the outage's table finds on the map, every
@@ -11034,7 +11585,7 @@ def outageTableRows(feeder, outage):
 		finds += itemNames([(None, [], [feeder.label(failed)])] if failed in feeder.loads else [(None, [(feeder.label(failed), feeder.elements[failed]['vertices'])], [])])
 	return rows, list(dict.fromkeys(finds))
 
-def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existingResult, upgradedResult, zoneDevices, creditedParts, upgradedCircuitFile=None, momentaryMinutes=5.0):
+def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existingResult, upgradedResult, zoneDevices, creditedParts, upgradedCircuitFile=None, momentaryMinutes=5.0, explanations=None):
 	''' The results page's three maps, drawn from one map page with six coloring files, one for each map's Existing circuit
 	tab (the circuit as uploaded, the existing circuit) and one for its Upgraded circuit tab (on the upgraded circuit, upgradedResult, or
 	the circuit as uploaded when nothing is proposed), each colored when its tab opens. Returns (the map page, the columns of each coloring
@@ -11066,7 +11617,8 @@ def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existing
 	  the names a click on the table finds (outageTableRows), its total on each tab with "(actual)" or "(weighted)" by
 	  outageTotal's rule with momentaryMinutes (totals), its length in words (duration, timeWords), the lines of how the
 	  total comes about on the Existing circuit tab (existingCalculation) and on the Upgraded circuit tab (calculation,
-	  outageCalculation) and the lines of the upgrades credited on it for the Upgraded circuit tab (upgrades,
+	  outageCalculation), why it went as it did on each tab (explanations, the Explainer's texts by the name of the tab's
+	  Result) and the lines of the upgrades credited on it for the Upgraded circuit tab (upgrades,
 	  the lines of creditedParts), "None" when no upgrade is.
 	- The restoration times map's notes, which the methods log holds (methodsNotes), say what it colors, and then a line for
 	  each outage the circuit upgrades make less frequent, in the record's order (frequencyNote). '''
@@ -11122,11 +11674,13 @@ def writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existing
 		rows, find = outageTableRows(feeder, outage)
 		views['restoration']['outages'].append({'id': outage.id, 'column': restorationColumn(outage), 'rows': rows, 'find': find, 'totals': totals[outage.id], 'duration': timeWords(outage.minutes),
 			'existingCalculation': outageCalculation(outage, existingResult, existingResult, momentaryMinutes, names),
-			'calculation': outageCalculation(outage, existingResult, upgraded, momentaryMinutes, names), 'upgrades': [line for line, _ in creditedParts.get(outage.id, [])] or ['None']})
+			'calculation': outageCalculation(outage, existingResult, upgraded, momentaryMinutes, names),
+			'explanations': [explanations[result.name][outage.id] if explanations else '' for result in (existingResult, upgraded)], 'upgrades': [line for line, _ in creditedParts.get(outage.id, [])] or ['None']})
 	chosen = (f'its time out in the outage chosen in its outage dropdown, its actual time on the {names.existing} tab and its weighted time on the {names.upgraded} tab, or by its '
 		'reliability index a year over all outages' if recorded else 'its reliability index a year over all outages')
 	notes = [f'The map colors each load by {chosen} on the circuit as uploaded and on {names.theUpgraded}.',
-		'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.']
+		'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.'] + (['Outage time explanation in the table under the map says why the '
+		'outage went as it did on the tab\'s circuit, as in the Outage log.'] if recorded else [])
 	notes += [note for note in (frequencyNote(outage, existingResult, upgradedResult, names) for outage in recorded) if note is not None]
 	return Path(runtimeDir, 'geoJson_offline.html').read_text(), columns, views, notes
 
@@ -12075,6 +12629,11 @@ def work(modelDir, inputDict):
 		f'which show the {len(zoneTabs["existing"])} zones of the circuit as uploaded with their indices on {names.theExisting}. {PROTECTION_ZONES_FILE} gives each zone of {names.theUpgraded} '
 		f'its indices on {names.theExisting} and on {names.theUpgraded}.')
 	saved, fuelShares, reasons = pickOrderShares(evaluator, greedy.accepted, options)
+	# Each outage's explanation on each circuit, a key of its results in the outages' data and a column of their file (Explainer).
+	explanations = {result.name: Explainer(evaluator, result, existingResult, *((options, reasons, saved) if result is upgradedResult else ())).texts() for result in allResults}
+	for row in outageRows:
+		for name, texts in explanations.items():
+			row['results'][name]['outage_time_explanation'] = texts[row['outage_id']]
 	# The Cost reduction by upgrade table, a row for each outage of each upgrade with a record and a row for each upgrade
 	# with failure rates, and its results file with a row for each outage of each upgrade either way.
 	avoidedTable, avoidedRows = avoidedCostTable(feeder, outages, options, saved, fuelShares, reasons, existingResult, upgradedResult, p['outageSource'] == 'rates', deviceSettings)
@@ -12127,7 +12686,7 @@ def work(modelDir, inputDict):
 	# The three maps, each with an Existing circuit and an Upgraded circuit tab, drawn from one map page in the runtime directory, on an OpenDSS circuit from
 	# the upgraded circuit file written above.
 	mapHtml, mapColumns, mapViews, restorationNotes = writeMap(modelDir, runtimeDir, omdPath, feeder, customers, outages, existingResult, upgradedResult, zoneDevices, creditedParts,
-		Path(modelDir, UPGRADED_CIRCUIT_FILE) if feeder.protection is not None else None, p['momentaryMinutes'])
+		Path(modelDir, UPGRADED_CIRCUIT_FILE) if feeder.protection is not None else None, p['momentaryMinutes'], explanations)
 	# With a record of outages, how the restoration times map's times are computed, right after the line on line work.
 	if p['outageSource'] == 'outages':
 		methods.insert(restorationLine, restorationMethod(outages, existingResult, upgradedResult, names))
