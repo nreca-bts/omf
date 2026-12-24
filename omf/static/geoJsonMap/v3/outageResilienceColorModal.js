@@ -1911,7 +1911,7 @@ class RestorationColorFile extends ColorFile {
  *   map_existing_restoration_times.csv and map_upgraded_restoration_times.csv). A value is a number, such as a load's SAIDI "215.9", or a time out in
  *   words, as "Out 4.9 h, until repair", "Out 60 min, until switched on", "Out 30 s, until switched on", "5 min or less" or "60 s or less",
  *   or for a load a generator carries "Fed 10.5 h by generator, until repair", "Fed 120 min by generator, until switched on" or "Fed 25.0 h
- *   by generator, then out 120 min, until repair" ("by island" for a load an island carries, "by island or generator" with both), and a special value has colors of its own, "Failed component" pure red (specialColors) and
+ *   by generator, then out 120 min, until repair" ("by island" for a load an island carries, "by island or generator" with both, with the run's own word for an island), and a special value has colors of its own, "Failed component" pure red (specialColors) and
  *   the special values of the map's restoration files in theirs (RestorationColorFile), red and #11da8d for "Failed component with
  *   vegetation trimming"
  *  - The values are counted and sorted over the column of the same name in every restoration file of the map, so a value has one color in
@@ -2173,8 +2173,9 @@ class RestorationColorMap extends ColorMap {
             return {number: Number(value), rank: 0, fed: 0, isNumber: true, decimals: number[2] === undefined ? 0 : number[2].length};
         }
         const ranks = {', until repair': 2, ', until switched on': 1, ' or less': 0};
-        // - A load a generator carries, its time fed, the time it is out after the generator's cover ends when there is one, and its end
-        const fed = /^Fed (\S+ \S+) by (?:generator|island|island or generator)(?:, then out (\S+ \S+))?(, until repair|, until switched on)$/.exec(value);
+        // - A load a generator carries, its time fed, what carries it, the time it is out after the generator's cover ends when there is one,
+        //   and its end. What carries it is "generator", the run's own word for an island, which can be any text, or that word "or generator"
+        const fed = /^Fed (\S+ \S+) by .+?(?:, then out (\S+ \S+))?(, until repair|, until switched on)$/.exec(value);
         if (fed !== null) {
             const carried = RestorationColorMap.#minutes(fed[1]);
             const out = fed[2] === undefined ? 0 : RestorationColorMap.#minutes(fed[2]);

@@ -385,7 +385,7 @@ north,south
 
 #### Critical Loads File
 
-The circuit's critical loads, in or out of an island, a row each in the one column `load_name`. They say what an island that sheds load carries and split the CAIDI by load category, and every load keeps its price. There is no default file, and a run without one has no critical load.
+The circuit's critical loads, in or out of an island, a row each in the one column `load_name`. They say what an island that sheds load carries and split the [reliability metrics](#reliability-metrics) by load group, and every load keeps its price. There is no default file, and a run without one has no critical load.
 
 #### Island Load Shedding
 
@@ -423,11 +423,20 @@ So outage 1 of the default run reads "665.4 h (actual)" and "66.5 h (weighted)",
 
 ### Reliability metrics
 
-Six charts and a table give SAIDI, SAIFI, CAIDI, MAIFI_E, ASAI and the energy not served on each circuit. MAIFI_E is IEEE 1366's momentary event frequency. CAIDI can rise as reliability improves, since upgrades that prevent the briefer interruptions leave the longer ones (Brown 2009, p. 59). SAIDI and CAIDI show one decimal and SAIFI and MAIFI_E two (Brown 2009, p. 68). The table's note says this. Every load is one customer. A load that stands for several customers, such as a service transformer feeding several homes, counts once in every index, and its interruptions are priced as one customer's at the load's whole energy use, which is well below what those customers would lose together. To count and price them separately, give each customer its own load in the circuit.
+Six charts and a table give SAIDI, SAIFI, CAIDI, MAIFI_E, ASAI and the energy not served (ENS) on each circuit. MAIFI_E is IEEE 1366's momentary event frequency. CAIDI can rise as reliability improves, since upgrades that prevent the briefer interruptions leave the longer ones (Brown 2009, p. 59). SAIDI and CAIDI show one decimal and SAIFI and MAIFI_E two (Brown 2009, p. 68). The table's note says this. Every load is one customer. A load that stands for several customers, such as a service transformer feeding several homes, counts once in every index, and its interruptions are priced as one customer's at the load's whole energy use, which is well below what those customers would lose together. To count and price them separately, give each customer its own load in the circuit.
+
+Two dropdowns above the charts choose what the charts and the table show.
+
+- Year lists "All years (average)", an average year of the record, and then each calendar year. It shows with an outage record, whose outages have dates.
+- Customers lists "All customers" and then four groups of loads, the critical and the noncritical loads in an island and outside an island. It shows in a run with critical loads or islands, with failure rates too. A load in an island counts there whether the island carries it or not.
+
+Under the table come two more, Reliability metrics by year with a row for each year, which follows the Customers dropdown, and Reliability metrics by load group with a row for each group, which follows the Year dropdown. A group's own loads are its customers, so the groups' SAIDI, SAIFI and MAIFI_E weighted by their loads, and their ENS, add up to the circuit's. A group without a load reads "n/a". An interruption counts in the year it starts, and ASAI alone splits a sustained interruption at January 1.
 
 ### Outage statistics
 
-Two tabs show each circuit's outages, an Outage timeline of a record's customer-minutes a month by cause, Outages by cause, Outages by failed component type and the Outage log. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and 39,922 customer-minutes on the Existing circuit tab and 0.375 and 5,323 on the Upgraded circuit tab.
+Two tabs show each circuit's outages, an Outage timeline of a record's customer-minutes a month by cause, Outages by cause, Outages by failed component type and the Outage log. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, and the results files keep the files' words. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and 39,922 customer-minutes on the Existing circuit tab and 0.375 and 5,323 on the Upgraded circuit tab.
+
+The Outage log ends with the names of the loads. Loads out lists the loads the outage interrupts on the tab's circuit, for longer or for a moment. In a run with islands the column Loads carried by island follows. A load an island carries through the outage loses power only for the 10 seconds of the takeover, and it stands in this column alone. A load whose island runs out before its power returns stands under Loads out. The log is wider than its box, which scrolls sideways.
 
 ### New backup generators
 
@@ -449,13 +458,49 @@ A run on an outage record also writes its results date by date, each on the exis
 
 | file | what it holds |
 | --- | --- |
-| `existing_vs_upgraded_indices_by_year.csv` | SAIDI, SAIFI, CAIDI, ASAI and MAIFI_E of each calendar year of the record. ASAI splits a sustained interruption at January 1. |
+| `existing_vs_upgraded_indices_by_year.csv` | SAIDI, SAIFI, CAIDI, ASAI, MAIFI_E and the energy not served of each calendar year of the record. ASAI splits a sustained interruption at January 1. |
 | `existing_vs_upgraded_customer_minutes_by_month.csv` | The customer-minutes of each month with an outage, momentary interruptions included. |
 | `existing_vs_upgraded_loads_by_outage.csv` | The loads each outage interrupts, their count, customer-minutes and average minutes, and the loads a generator or an island carries in it. A load an earlier overlapping outage already has out is that outage's. |
 | `existing_vs_upgraded_caidi_by_load_category.csv` | CAIDI of the critical and the noncritical loads, in an island and outside, with islands or critical loads alone. |
 | `existing_vs_upgraded_interruptions.csv` | Every stretch of every load's interruptions, `out`, `takeover` for the 10 seconds a generator or an island takes to start, `fed` while it carries the load, the one kind with power, and `ran_out` once its cover is over. |
 
+With islands or critical loads `existing_vs_upgraded_indices_by_load_group.csv` holds the six metrics of all customers and of each load group on both circuits, `year` being `all` for an average year and, with an outage record, each calendar year too. `existing_vs_upgraded_outages.csv` ends with the Outage log's names of loads, `loads_out` and with islands `loads_carried_by_island`.
+
 A run that finishes without an error deletes its directory `runtime`, unless `KEEP_RUNTIME_FILE_DIRECTORY` is `True` at the top of `outageResilience.py`.
+
+## Running the Model from Another Program
+
+A program can run this model on a circuit of its own and show the model's page as part of its own pages, as MicrogridUP does with its microgrids as islands. It writes these inputs into `allInputData.json` with the others. They have no field in the form, a run from the page keeps them, and a blank one takes its default, which gives the page this document describes.
+
+| input | default | what it does |
+| --- | --- | --- |
+| `existingCircuitName` | `Existing circuit` | The name of the circuit as it is, on tabs, charts and headers. |
+| `upgradedCircuitName` | `Upgraded circuit` | The name of the circuit with the upgrades. |
+| `existingCircuitPhrase` | blank | The same circuit inside a sentence, such as `the circuit without the microgrids`. When blank it is the name after "the", in quotes unless the name ends with "circuit". |
+| `upgradedCircuitPhrase` | blank | The circuit with the upgrades inside a sentence. |
+| `islandName` | `island` | The word for one island, in small letters. Its plural adds an s. |
+| `shownSections` | `all` | The sections to show, separated by spaces or commas, always in the page's order. They are `input`, `logs`, `npv`, `annualCosts`, `equipment`, `restoration`, `reliability`, `statistics`, `generators`, `zones`, `upgradeCosts` and `files`. `input` is the form with the run controls, which shows anyway until a run has finished, `logs` the line that counts the warnings, and `files` the list of the run's files. |
+| `showDollars` | `on` | `off` leaves the dollar columns and dollar texts out of the sections that show other things too. The sections `npv`, `annualCosts` and `upgradeCosts` are about dollars alone, so leave them out with `shownSections`. |
+| `callerName` | blank | The program's name, which opens each of its log entries. |
+| `callerLogDataFileName` | `input_callerLog.csv` | The file with the program's own log entries, which it writes into the model's folder. A run without the file has none. |
+
+The names are in every text of the page and of the two logs. The results files and the keys of `allOutputData.json` keep `Existing circuit`, `Upgraded circuit` and `island`, whatever the names are, and so do the names of the inputs in the form.
+
+The log file has the columns `log` and `text`. A `warning` goes to `log_warnings.csv` after the model's own and counts in the page's line, and a `note` goes to `log_how_results_were_computed.csv` after the model's own. Each opens with the program's name.
+
+```text
+log,text
+warning,Line 12 of the outage file is left out. It names no component.
+note,The hours each microgrid lasts are from REopt's outage simulation.
+```
+
+After the run, `outageResilience.writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None)` writes the page into one HTML file, for a web server that serves it as a plain file, in an iframe or on its own. It has the chosen sections but never `input` and `files`, and none of omf's header or buttons.
+
+- `path` is the file to write, `standalone_page.html` in the model's folder by default.
+- `linkBase` is the address of the model's folder for the links to the two logs, relative to the page. By default it is the way from the file's folder to the model's folder on disk, so serve both as they lie on disk or give the address.
+- `plotlySource` is the address of a plotly.js file the page loads in place of its own copy of 4.6 MB.
+
+The file holds the page's style sheet, results and map. The map loads its map library and its background pictures from the web, as every map of omf does.
 
 ## How Outages Are Simulated
 
