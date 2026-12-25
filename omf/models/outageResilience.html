@@ -180,6 +180,12 @@
 			table#billOfMaterialsTable th, table#billOfMaterialsTable td { max-width:100px; padding:3px 4px; overflow-wrap:break-word; }
 			table#billOfMaterialsTable :is(th, td):is(:nth-child(5), :nth-child(15)) { min-width:40px; max-width:none; overflow-wrap:anywhere; }
 			table#avoidedCostTable td:first-child div.orLine { white-space:normal; }
+			table#outagesTable { font-size:9px; }
+			table#outagesTable th, table#outagesTable td { max-width:95px; padding:3px 4px; overflow-wrap:break-word; }
+			table#outagesTable td.orLong, table#outagesTable td.orNames { width:auto; min-width:50px; max-width:none; overflow-wrap:anywhere; }
+			table#outagesTable div.orNameList { max-height:none; overflow:visible; }
+			div#restorationBlock td.orLong { width:auto; min-width:0; }
+			div#restorationBlock div.orLine { white-space:normal; }
 		}
 		table#avoidedCostTable th, table#avoidedCostTable td { padding:3px 4px; }
 		/* Above that table, in the same card, the savings chart with its headline, the year's total in large type and the words
