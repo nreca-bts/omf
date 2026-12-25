@@ -18,8 +18,8 @@
 		table.orTable { border-collapse:separate; border-spacing:0; border-left:1px solid #ccc; width:100%; font-size:12px; }
 		table.orTable th, table.orTable td { border:solid #ccc; border-width:0 1px 1px 0; padding:3px 6px; text-align:right; vertical-align:top; }
 		/* The borders are not collapsed, since collapsed borders scroll away under a fixed header: a cell draws its right and bottom
-		   lines, the first header row the top line and the table the left line. On paper no header is fixed, or it can print over
-		   the rows, or white, or it can cover the lines beside it, and a scroll box shows every row. */
+		   lines, the first header row the top line and the table the left line. When printed no header is fixed, or it can print
+		   over the rows, or white, or it can cover the lines beside it, and a scroll box has no height limit. */
 		table.orTable thead tr:first-child th { border-top-width:1px; }
 		table.orTable th { position:sticky; top:0; background:white; }
 		@media print { table.orTable th { position:static; background:none; } }
@@ -33,6 +33,13 @@
 		table.orTable th.orSortable { cursor:pointer; user-select:none; }
 		table.orTable th.orSortable:hover { background:#eef3fb; }
 		span.orArrow { font-size:10px; padding-left:3px; }
+		/* When printed a table ends after its first PRINTED_ROWS rows (orPast marks the others) and a line under it, its caption, says
+		   so (drawTable). The screen shows every row and no caption. */
+		table.orTable caption { display:none; }
+		@media print {
+			table.orTable .orPast { display:none; }
+			table.orTable caption { display:table-caption; caption-side:bottom; padding:6px 0 0 0; font-size:12px; text-align:left; }
+		}
 		/* The None and Total rows sit at the bottom. Every chart takes plotly's own colors, and every swatch of a legend or a
 		   hover box of the page's own takes the color plotly gave its series, which the script reads from the drawn figure
 		   (plotColor) and sets on the swatch as plotly sets a chart's colors. */
@@ -133,6 +140,15 @@
 		/* The bill of materials is 1,400 px wide, so that one cell of long text does not make its rows very tall. The browser
 		   shares the width among its columns by their text, and its 980 px box scrolls sideways. */
 		table#billOfMaterialsTable { width:1400px; }
+		/* When printed a table that is wider than its card on the screen is as wide as the card, its text smaller, down to 9 px,
+		   so that names such as l_3038_3039 stay whole. A longer name breaks at its column's greatest width, and the columns of
+		   sentences share the room that is left. The upgrades' names in the cost reductions wrap too. */
+		@media print {
+			table#billOfMaterialsTable { width:100%; font-size:10px; }
+			table#billOfMaterialsTable th, table#billOfMaterialsTable td { max-width:100px; padding:3px 4px; overflow-wrap:break-word; }
+			table#billOfMaterialsTable :is(th, td):is(:nth-child(5), :nth-child(15)) { min-width:40px; max-width:none; overflow-wrap:anywhere; }
+			table#avoidedCostTable td:first-child div.orLine { white-space:normal; }
+		}
 		table#avoidedCostTable th, table#avoidedCostTable td { padding:3px 4px; }
 		/* A map, or the outage statistics, with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
 		   Under the section's heading come a row of the tabs (orTabs) and the card that holds the map or the statistics, in one
@@ -428,6 +444,9 @@
 			// A header can carry a tooltip saying what its column means, a cell can carry its own tooltip and sort value, and the
 			// None and Total rows stay at the bottom.
 			var orTables = {}, orSorts = {};
+			// How many rows of a table print, and the file with all the rows of a table that can have more, named under the printed table.
+			var PRINTED_ROWS = 25, TABLE_FILES = {avoidedCostTable: 'customer_outage_cost_reductions_by_upgrade.csv', outagesTable: 'existing_vs_upgraded_outages.csv',
+				zoneUpgradedTable: 'existing_vs_upgraded_protection_zones.csv', billOfMaterialsTable: 'table_bill_of_materials.csv'};
 			function table(id, headers, rows, rowClasses, defaultSort, options) {
 				// headers: [[label, isText, tooltip], ...]; rows: arrays of cells, each a formatted string or {text, title, sort, hint}
 				// (title: the cell's tooltip; sort: what it sorts by when its text is not a plain number, such as "$1 → $2"; hint: a
@@ -538,6 +557,13 @@
 				}
 				var element = document.getElementById(id);
 				element.innerHTML = html;
+				// A row past the first PRINTED_ROWS does not print (orPast), with all of its lines when it has a tbody of its own, and the
+				// caption says so. The None and Total rows always print and do not count.
+				var printable = Array.from(t.map ? element.tBodies : element.querySelectorAll('tbody > tr')).filter(function(row) { return !row.matches('.none, .total'); });
+				if (printable.length > PRINTED_ROWS) {
+					printable.slice(PRINTED_ROWS).forEach(function(row) { row.classList.add('orPast'); });
+					element.createCaption().textContent = PRINTED_ROWS + ' of ' + num(printable.length, 0) + ' rows.' + (TABLE_FILES[id] ? ' All rows are in ' + TABLE_FILES[id] + '.' : '');
+				}
 				if (t.map) {
 					element.onclick = function(event) {
 						var group = event.target.closest('tbody[data-row]');
