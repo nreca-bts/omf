@@ -38,15 +38,14 @@
 		   over the rows, or white, or it can cover the lines beside it, and a scroll box has no height limit. */
 		table.orTable thead tr:first-child th { border-top-width:1px; }
 		table.orTable th { position:sticky; top:0; background:white; }
-		@media print { table.orTable th { position:static; background:none; } }
-		table.orTable td.text, table.orTable th.text { text-align:left; }
 		/* A table whose header has two rows, a group of columns over its columns (table's groups), keeps both rows in sight. */
 		table.orTable.orGrouped thead { position:sticky; top:0; }
 		table.orTable.orGrouped th { position:static; }
 		table.orTable.orGrouped th.orGroup { text-align:center; }
-		/* On paper a header stands over its rows, since a browser prints one that stays in sight at the table's bottom, over rows. */
-		@media print { table.orTable th, table.orTable.orGrouped thead { position:static; } }
+		@media print { table.orTable th, table.orTable.orGrouped thead { position:static; background:none; } }
+		table.orTable td.text, table.orTable th.text { text-align:left; }
 		div.orScroll { max-height:520px; overflow:auto; }
+		@media print { div.orScroll { max-height:none; overflow:clip; } }
 		/* A cell of names, separated by commas, wraps them, wide enough for two or three on a line, and scrolls past ten lines or
 		   so, so that an outage of the whole circuit keeps its row short. */
 		table.orTable td.orNames { min-width:200px; }
@@ -57,6 +56,7 @@
 		   still wider than the card scrolls sideways. */
 		div#restorationBlock { overflow-x:auto; }
 		div#restorationBlock td.orLong { width:280px; min-width:280px; }
+		@media print { div#restorationBlock { overflow:clip; } }
 		/* A line of text in a card, the line at the top that gives the run's warnings and logs and the line of the Backup
 		   generators section when no generator is proposed. */
 		div.orNote { padding:6px 10px; font-size:13px; }
