@@ -17,7 +17,10 @@
 		div.orBreak { height:0; }
 		table.orTable { border-collapse:collapse; width:100%; font-size:12px; }
 		table.orTable th, table.orTable td { border:1px solid #ccc; padding:3px 6px; text-align:right; vertical-align:top; }
-		table.orTable th { position:sticky; top:0; background:white; }
+		/* The fixed header starts 1 px above its box's edge, since with collapsed borders its background starts up to 1 px below
+		   its own edge and the rows would show there. On paper it is not fixed, or it can print over the rows. */
+		table.orTable th { position:sticky; top:-1px; background:white; }
+		@media print { table.orTable th { position:static; } }
 		table.orTable td.text, table.orTable th.text { text-align:left; }
 		div.orScroll { max-height:520px; overflow:auto; }
 		/* A line of text in a card, the line at the top that gives the run's warnings and logs and the line of the Backup
