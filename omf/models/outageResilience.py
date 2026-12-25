@@ -96,9 +96,10 @@ Under the map a dropdown chooses all outages or one outage, a second dropdown un
 view alone, and under the first a table lists one outage's failed components with its customer outage time on the tab
 (outageTotal), how that time comes about (outageCalculation), why the outage went as it did (Explainer) and, on the
 Upgraded circuit tab, the upgrades credited on it (writeMap). Reliability metrics holds six charts for the year and the group of loads that two dropdowns choose
-(reliabilityGroups). Outage timeline and Outage log each have an Existing circuit tab and an Upgraded circuit tab, drawn as
-the maps' tabs are. Outage timeline holds for the chosen tab's circuit a timeline of the recorded outages' customer outage
-time by month stacked by cause and the outages by cause and by failed component type (statistics), and Outage log the
+(reliabilityGroups). Outage timeline holds a chart of the recorded outages' customer outage time by month, a bar for the
+existing circuit and one for the upgraded circuit side by side, each stacked by cause, and tables of the outages by cause
+and by failed component type with both circuits side by side (statistics). Outage log has an Existing circuit tab and an
+Upgraded circuit tab, drawn as the maps' tabs are, and holds for the chosen tab's circuit the
 outages that happen on that circuit, each with its explanation (Explainer). New backup generators holds a table of the generator-supported loads, each with its own costs, its
 generator's cost, size, runtime and fuel (BackupSimulator.sweep) and its hours without power (generatorLoadsTable).
 Protection zones colors each zone, and the zones table under it switches with the tab too,
@@ -9564,7 +9565,7 @@ def _summaryRow(result):
 	return row
 
 def statistics(outages, existingResult, upgradedResult):
-	''' The Outage timeline section's numbers for each of its two tabs, the existing circuit and the upgraded circuit (the
+	''' The Outage timeline section's numbers for each of its two circuits, the existing circuit and the upgraded circuit (the
 	existing circuit again when nothing is proposed, upgradedResult None), as {'months', 'causes', 'existing', 'upgraded'},
 	each circuit's {'byCause', 'byComponent', 'timeline'}. The results need their details.
 	- byCause and byComponent are the circuit's outages, outages a year, customer-minutes a year and customers' cost of
@@ -10466,14 +10467,14 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			f'is the time on {names.theUpgraded}, counts momentary interruptions too and is weighted by how often each outage happens, and the Total row\'s time is added up over the loads.'] if generators else [],
 		'restorationMap': list(restorationNotes),
 		# The notes on the outage timeline with a record of outages, on the tables by cause and by failed component type under it
-		# and on the Outage log, each saying what its section's two tabs show.
-		'timeline': ['Each month\'s bar stacks the customer outage time of the recorded outages of each cause in the month, an outage of several causes under its first '
-			f'component\'s cause. The {names.existing} tab shows the circuit as uploaded, the times as recorded. The {names.upgraded} tab shows the circuit with the circuit '
-			'upgrades in place, an outage\'s customer outage time when it happens there times how often it still happens compared with the record, or the circuit as uploaded '
-			'when nothing is proposed.'] if p['outageSource'] == 'outages' else [],
-		'statistics': ['Each tab\'s outages by cause and by failed component type (of each outage\'s first component), with their customer outage time and their customers\' cost a '
-			f'year, an outage counted when it happens on the tab\'s circuit. The {names.existing} tab shows the circuit as uploaded, and the {names.upgraded} tab the circuit with '
-			'the circuit upgrades in place, or the circuit as uploaded when nothing is proposed.'],
+		# and on the Outage log, each saying what it shows of each circuit.
+		'timeline': [f'Each month with a recorded outage has a bar for {names.theExisting} and, when circuit upgrades are proposed, one at its right for {names.theUpgraded}. A bar stacks the customer '
+			'outage time of the month\'s outages of each cause, an outage of several causes under its first component\'s cause. The times on '
+			f'{names.theExisting} are as recorded. An outage\'s time on {names.theUpgraded} is its customer outage time when it happens there times how often it still happens compared '
+			'with the record.'] if p['outageSource'] == 'outages' else [],
+		'statistics': ['The outages by cause and by failed component type (of each outage\'s first component), with their customer outage time and their customers\' cost a '
+			f'year, on {names.theExisting} and, when circuit upgrades are proposed, beside it on {names.theUpgraded}. An outage is counted on a circuit when it happens there, and a '
+			'cause or component type with no outage on a circuit reads 0 there.'],
 		'outages': [f'Each tab lists the outages that happen on its circuit, those whose times a year there are above 0, the {names.existing} tab on the circuit as uploaded and '
 			f'the {names.upgraded} tab on the circuit with the circuit upgrades in place, or on the circuit as uploaded when nothing is proposed. A row gives how many times a '
 			'year the outage happens there (line work and animal guards can prevent all or part of it), the device that clears it, who is out and its customer outage time when it '
@@ -12750,11 +12751,11 @@ def work(modelDir, inputDict):
 		# Every outage with its results on each circuit, as existing_vs_upgraded_outages.csv has them but with its times in
 		# minutes, its end as its start is given, and its length in words, which the Outage log shows.
 		'outages': [{**row, 'duration': timeWords(outage.minutes), 'end': '' if outage.end is None else str(outage.end)} for row, outage in zip(outageRows, outages)],
-		# The words the page gives a cause code (the causes of the Outage log and of the outage timeline's legend).
+		# The words the page gives a cause code (the causes of the page's tables and of the outage timeline's legend and hover box).
 		'causeWords': CAUSE_WORDS,
 		'portfolioNames': [r.name for r in allResults],
 		'greedySteps': greedySteps,
-		# The Outage timeline section's timeline and tables by cause and by failed component type on each tab (statistics).
+		# The Outage timeline section's timeline and tables by cause and by failed component type on each circuit (statistics).
 		'statistics': stats,
 		# How many warnings the warnings log holds, which the page's line at the top gives.
 		'loggedWarnings': len(warnings),

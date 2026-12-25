@@ -5691,7 +5691,7 @@ def _testDefaultModelUpgradeRuns():
     assert any(line.startswith('Costs: two buckets') and 'restoration crews $200' in line and line.endswith('Annual costs spread each up-front cost over its life at 7%.') for line in outMethods)
     assert any('Priced by input_defaultCosts.csv.' in line for line in outMethods) and any(line.startswith('A tie restores in two steps') for line in outMethods)
     assert any(line.startswith('Backup power: a generator option carries all of its load') and '10 seconds' in line for line in outMethods)
-    # The Outage timeline section, on each tab. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
+    # The Outage timeline section, on each circuit. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
     # months from March 2023 to November 2025. The existing circuit's timeline holds each outage's customer-minutes as
     # recorded under its cause in its month, and the upgraded circuit's them when it happens there times how often it still
     # happens, March 2023 with outage 1 (vegetation) and outage 2 (vehicle) and April 2023 with outages 3, 4 and 5, each of a
@@ -5947,12 +5947,15 @@ def _testDefaultModelUpgradeRuns():
     assert len(notes['customerCosts']) == 2 and notes['customerCosts'][0].startswith('This chart shows how much customers will save')
     assert len(notes['utilityCosts']) == 2 and notes['utilityCosts'][0].startswith('This chart shows how much the utility will save') and notes['utilityCosts'][1] == (
         'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the Bill of materials section.')
-    # The notes on the Outage timeline and Outage log sections say what each of their tabs shows, the outage timeline's with a record, the
+    # The notes on the Outage timeline and Outage log sections say what they show of each circuit, the outage timeline's with a record, the
     # tables by cause and by failed component type and the Outage log, its last notes its column of loads and the file's name. The note on the
     # underground failures of the Outage log is under failure rates alone.
-    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month\'s bar stacks the customer outage time of the recorded outages of each cause in the month')
-    assert 'The Upgraded circuit tab shows the circuit with the circuit upgrades in place, an outage\'s customer outage time when it happens there times how often' in notes['timeline'][0]
-    assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('Each tab\'s outages by cause and by failed component type (of each outage\'s first component)')
+    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month with a recorded outage has a bar for the existing circuit and, when circuit upgrades '
+        'are proposed, one at its right for the upgraded circuit. A bar stacks the customer outage time of the month\'s outages of each cause')
+    assert 'An outage\'s time on the upgraded circuit is its customer outage time when it happens there times how often it still happens' in notes['timeline'][0]
+    assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('The outages by cause and by failed component type (of each outage\'s first component)')
+    assert notes['statistics'][0].endswith('on the existing circuit and, when circuit upgrades are proposed, beside it on the upgraded circuit. An outage is counted on a circuit when it happens there, and a '
+        'cause or component type with no outage on a circuit reads 0 there.')
     assert len(notes['outages']) == 5 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
     assert notes['outages'][1].startswith('Outage time explanation says why') and notes['outages'][2].startswith('In Outage time explanation an island or a generator')
     assert notes['outages'][3] == 'Loads out names the loads the outage interrupts on the tab\'s circuit, momentary interruptions included.'
@@ -6296,7 +6299,7 @@ def _testDefaultModelUpgradeRuns():
         ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0)]
     # The Outage timeline section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
     # November 2024 the equipment outage 2, March 2025 the wind, ice and heat outage 3 and November 2025 the lightning outage
-    # 4, each one segment. On the Upgraded circuit tab outage 1, which the trim makes happen 75% as often, has its 5,322.9
+    # 4, each one segment. On the upgraded circuit outage 1, which the trim makes happen 75% as often, has its 5,322.9
     # customer-minutes when it happens there times 0.75, 3,992.2, while the Outage log gives the 5,322.9 beside its 0.375
     # times a year.
     cappedStats = cappedData['statistics']
@@ -6399,7 +6402,7 @@ def _testDefaultModelUpgradeRuns():
     ratesData = run(ratesLoc, {'outageSource': 'rates', 'failureRatesDataFileName': 'transformer_rates.csv'}, keep=True)
     ratesMethods = _methods(ratesLoc)
     assert ratesData['settings']['outageSource'] == 'rates' and ratesData['settings']['recordYears'] is None and len(ratesData['outages']) > 150 and ratesData['statistics']['months'] == []
-    # With failure rates the timeline is empty, and with nothing proposed the Upgraded circuit tab's statistics are the
+    # With failure rates the timeline is empty, and with nothing proposed the upgraded circuit's statistics are the
     # existing circuit's, its by cause and by failed component type its outages that happen, every one of them a fused
     # service transformer's equipment failure, and each outage gives no end, as it gives no start.
     assert ratesData['statistics']['causes'] == [] and ratesData['statistics']['existing'] == ratesData['statistics']['upgraded'] and ratesData['statistics']['existing']['timeline'] == {}

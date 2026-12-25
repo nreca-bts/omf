@@ -471,7 +471,7 @@ The metrics of every year are together in `existing_vs_upgraded_indices_by_year.
 
 ### Outage timeline
 
-Two tabs show each circuit's outages, a timeline of a record's customer outage time a month by cause and the tables Outages by cause and Outages by failed component type. Outages from failure rates have no dates, so the section then has the two tables alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, with a capital first letter in its tables and in the timeline's legend and hover box, and the results files keep the files' words.
+The chart gives a record's customer outage time by month. Each month with an outage has two bars, the existing circuit's at the left and the upgraded circuit's at the right in lighter colors, each stacked by cause, and the legend lists the causes of each circuit, as "Existing circuit, vegetation". A cause's bar on the upgraded circuit counts how often each outage still happens there, so outage 1 of the default run stands at 665.4 h and 66.5 h in March 2024. The tables Outages by cause and Outages by failed component type give both circuits side by side under each measure. Outages from failure rates have no dates, so the section then has the two tables alone. A run that proposes nothing shows the existing circuit alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, with a capital first letter in its tables and in the timeline's hover box, and the results files keep the files' words.
 
 ### Outage log
 

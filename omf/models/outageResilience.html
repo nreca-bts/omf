@@ -40,6 +40,12 @@
 		table.orTable th { position:sticky; top:0; background:white; }
 		@media print { table.orTable th { position:static; background:none; } }
 		table.orTable td.text, table.orTable th.text { text-align:left; }
+		/* A table whose header has two rows, a group of columns over its columns (table's groups), keeps both rows in sight. */
+		table.orTable.orGrouped thead { position:sticky; top:0; }
+		table.orTable.orGrouped th { position:static; }
+		table.orTable.orGrouped th.orGroup { text-align:center; }
+		/* On paper a header stands over its rows, since a browser prints one that stays in sight at the table's bottom, over rows. */
+		@media print { table.orTable th, table.orTable.orGrouped thead { position:static; } }
 		div.orScroll { max-height:520px; overflow:auto; }
 		/* A cell of names, separated by commas, wraps them, wide enough for two or three on a line, and scrolls past ten lines or
 		   so, so that an outage of the whole circuit keeps its row short. */
@@ -77,10 +83,11 @@
 		/* The reliability charts' grid holds each chart in a box of its own size (orHoverHost) with its hover box. */
 		div.orGrid { display:grid; grid-template-columns:repeat(3, 320px); grid-gap:6px; margin-bottom:10px; }
 		div.orGrid > div, div.orGrid div.orMetricChart { height:290px; }
-		/* A section of class orPageBreak, each map's and the outage timeline's, starts a new printed page with its heading. */
-		div.orPageBreak { page-break-before:always; }
-		/* The outage timeline is as wide as the 1000 px page, with its legend in one row under it. */
-		div#timelineChart { width:1000px; height:420px; }
+		/* What has the class orPageBreak, each map's section with its heading and the outage timeline's heading, starts a new
+		   printed page. */
+		.orPageBreak { page-break-before:always; }
+		/* The outage timeline is as wide as the 1000 px page, and as tall as its legend under it needs (the script). */
+		div#timelineChart { width:1000px; }
 		/* The two charts of the annual outage costs are one figure as wide as the 1000 px page and as tall as the
 		   narrow charts. Under it a grid of the figure's width holds each chart's word and legend in a column as wide as the
 		   chart's plot, centered under it, the figure's 100 px left of each plot for its axis and 20 px at the right, and the
@@ -104,7 +111,7 @@
 		/* The page's own hover box of the NPV chart, the two cost charts, the reliability charts and the outage timeline, shown
 		   while the mouse is on a column (orHoverBox), in the box that holds its chart (orHoverHost). It is white with a thin
 		   grey border and a light shadow and 13 px text, its first line a swatch of the column's color and the column's name in
-		   bold, then the column's text and its value, and on the outage timeline the month in bold with no swatch, then a
+		   bold, then the column's text and its value, and on the outage timeline the month and the circuit in bold with no swatch, then a
 		   sentence and a line for each cause with a swatch of the cause's color. It takes no mouse, so the chart under it keeps
 		   the hover. Its rules open with div.tightContent, so that they outrank omf.css's rule that takes the border and the
 		   margins off every div in a card. Each chart's plot area lies where the chart's margins put it, so the box's place is a
@@ -121,10 +128,10 @@
 		     chart's right edge, and it is 236 px wide, the 244 px plot less 4 px at each side. A box taller than the room under
 		     it hangs over what is below.
 		   - The outage timeline. Its plot runs from 90 px to 980 px across the 1000 px chart and from 20 px down, and the box is
-		     300 px wide. For a month whose column is in the left half of the plot the box's top right corner sits 4 px inside
+		     300 px wide. For a month whose bars are in the left half of the plot the box's top right corner sits 4 px inside
 		     the plot's (orTimelineAtRight), and for a month in the right half its top left corner sits 4 px inside the plot's
-		     (orTimelineAtLeft), so that the box keeps off the month under the mouse, except in a record of one month, whose one
-		     column spans most of the plot. */
+		     (orTimelineAtLeft), so that the box keeps off the month under the mouse, except in a record of one month, whose
+		     bars span most of the plot. */
 		div.orHoverHost { position:relative; }
 		div#benefitHost { width:1000px; }
 		div.tightContent div.orHoverBox { position:absolute; z-index:10; box-sizing:border-box; padding:4px 6px; font-size:13px; line-height:17px; text-align:left;
@@ -182,8 +189,8 @@
 		p#costReductionHeadline { display:flex; align-items:baseline; gap:16px; margin:0 0 4px 0; font-size:16px; line-height:22px; text-align:left; }
 		p#costReductionHeadline b { flex:none; font-size:40px; line-height:44px; }
 		div#costReductionHoverBox { right:20px; width:360px; }
-		/* A map, the outage timeline or the outage log with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
-		   A row of the section's heading and the tabs (orTabs) and the card that holds the map, the timeline or the log are in one
+		/* A map or the outage log with its Existing circuit and Upgraded circuit tabs, drawn like a browser's tabs.
+		   A row of the section's heading and the tabs (orTabs) and the card that holds the map or the log are in one
 		   div with the section's id. The heading stands at the left of the row, in line with the headings of the other sections,
 		   its text level with the tabs' labels, and one too long for its room wraps to two lines of 20 px. The row is 40 px tall
 		   and as wide as the card, with no background, so the page's gray shows left of the tabs, right of them and between
@@ -424,30 +431,28 @@
 		</div>
 		{% endif %}
 		{% if 'timeline' in shown %}
-		<!-- Outage timeline has an Existing circuit tab and an Upgraded circuit tab, drawn as the maps' tabs are, over its card
-		     (setUpTabs). The card shows the chosen tab's circuit, the timeline of the recorded outages' customer outage time by
-		     month stacked by cause with its hover box (orHoverBox), hidden when the outages have no dates, and the outages by
-		     cause and by failed component type. -->
-		<div id="timelineTabs" class="orPageBreak">
-			<div class="orTabs"><p class="reportTitle">Outage timeline</p></div>
-			<div class="tightContent">
-				<div id="timelineBlock" class="orHoverHost">
-					<div id="timelineChart"></div>
-					<div class="orHoverBox orHidden" id="timelineHoverBox"></div>
-				</div>
-				<div class="orPadded">
-					<p class="orTableTitle">Outages by cause</p>
-					<table id="causeTable" class="orTable"></table>
-				</div>
-				<div class="orPadded">
-					<p class="orTableTitle">Outages by failed component type</p>
-					<table id="componentTable" class="orTable"></table>
-				</div>
+		<!-- Outage timeline holds in one card the chart of the recorded outages' customer outage time by month, a bar for the
+		     existing circuit and one for the upgraded circuit side by side, each stacked by cause, with its hover box
+		     (orHoverBox), hidden when the outages have no dates, and the outages by cause and by failed component type, both
+		     circuits side by side. -->
+		<p class="reportTitle orPageBreak">Outage timeline</p>
+		<div class="tightContent">
+			<div id="timelineBlock" class="orHoverHost">
+				<div id="timelineChart"></div>
+				<div class="orHoverBox orHidden" id="timelineHoverBox"></div>
+			</div>
+			<div class="orPadded">
+				<p class="orTableTitle">Outages by cause</p>
+				<table id="causeTable" class="orTable orGrouped"></table>
+			</div>
+			<div class="orPadded">
+				<p class="orTableTitle">Outages by failed component type</p>
+				<table id="componentTable" class="orTable orGrouped"></table>
 			</div>
 		</div>
 		{% endif %}
 		{% if 'outageLog' in shown %}
-		<!-- Outage log has tabs of its own over its card, which holds the table of the outages that happen on the chosen tab's
+		<!-- Outage log has tabs over its card, drawn as the maps' tabs are (setUpTabs), which holds the table of the outages that happen on the chosen tab's
 		     circuit. -->
 		<div id="outageLogTabs">
 			<div class="orTabs"><p class="reportTitle">Outage log</p></div>
@@ -541,8 +546,10 @@
 				// options: {sortable: false} keeps the rows in their order with plain headers (no clicks or
 				// arrows; every table sorts by default).
 				// {map: key, finds: [[name, ...], ...]} makes each row with names a click that finds them on that map (findOnMap).
+				// {groups: [{label, title, span}, ...]} puts a row over the headers, each group over its span of the last columns, and
+				// the headers before the groups span both rows. The table has the class orGrouped.
 				options = options || {};
-				orTables[id] = {headers: headers, defaultSort: defaultSort || null, sortable: options.sortable !== false, map: options.map || null,
+				orTables[id] = {headers: headers, defaultSort: defaultSort || null, sortable: options.sortable !== false, map: options.map || null, groups: options.groups || null,
 					rows: rows.map(function(cells, i) { return {cells: cells, rowClass: (rowClasses || [])[i] || '', order: i,
 						find: (options.finds || [])[i] || []}; })};
 				drawTable(id);
@@ -586,12 +593,21 @@
 					});
 				}
 				// A table that does not sort has plain headers, the column's tooltip alone, no click.
-				var html = '<thead><tr>' + t.headers.map(function(h, j) {
-					var title = ' title="' + escapeHtml(h[2]) + '"';
+				function headerHtml(h, j, attributes) {
+					var title = attributes + ' title="' + escapeHtml(h[2]) + '"';
 					if (!t.sortable) { return '<th class="' + (h[1] ? 'text' : '') + '"' + title + '>' + escapeHtml(h[0]) + '</th>'; }
 					var arrow = sort && sort.column === j ? '<span class="orArrow">' + (sort.descending ? '▼' : '▲') + '</span>' : '';
 					return '<th class="orSortable' + (h[1] ? ' text' : '') + '"' + title + ' onclick="sortTable(\'' + id + '\', ' + j + ')">' + escapeHtml(h[0]) + arrow + '</th>';
-				}).join('') + '</tr></thead>';
+				}
+				// How many columns stand before the groups, every one of them in a table with no groups.
+				var before = t.headers.length - (t.groups || []).reduce(function(sum, g) { return sum + g.span; }, 0);
+				var html = '<thead><tr>' + t.headers.slice(0, before).map(function(h, j) { return headerHtml(h, j, t.groups ? ' rowspan="2"' : ''); }).join('');
+				if (t.groups) {
+					html += t.groups.map(function(g) {
+						return '<th class="orGroup" colspan="' + g.span + '" title="' + escapeHtml(g.title) + '">' + escapeHtml(g.label) + '</th>';
+					}).join('') + '</tr><tr>' + t.headers.slice(before).map(function(h, j) { return headerHtml(h, before + j, ''); }).join('');
+				}
+				html += '</tr></thead>';
 				function cellHtml(c, j, rowspan) {
 					var text = cellText(c), title = (c !== null && typeof c === 'object' && c.title) ? ' title="' + escapeHtml(c.title) + '"' : '';
 					// A cell of lines marked wrap wraps them (orWrap).
@@ -668,7 +684,7 @@
 			var settings = out['settings'];
 			var stats = out['statistics'];
 			function causeLabel(causes) {
-				// The cause or causes of a cell, joined by " + " or by commas, as the page's tables and the outage timeline's legend and
+				// The cause or causes of a cell, joined by " + " or by commas, as the page's tables and the outage timeline's
 				// hover box name them, each in words (the outputs' causeWords, wind, ice and heat for wind_ice_heat) with a capital first
 				// letter, "Vegetation, Wind, ice and heat". A cause whose words have a comma counts as one. The results keep the
 				// causes as they are, and so does a cause inside a sentence.
@@ -1457,7 +1473,7 @@
 				if (view.gMapView.zoomTo) { view.gMapView.zoomTo(names); }
 			}
 			function setUpTabs(container, onShow) {
-				// The Existing circuit and Upgraded circuit tabs of a section, a map's, the outage timeline's or the outage log's, in the row of its heading
+				// The Existing circuit and Upgraded circuit tabs of a section, a map's or the outage log's, in the row of its heading
 				// and tabs (orTabs) over its card, the div.tightContent after it in the div with the section's id (container). Existing circuit
 				// opens first. A click on a tab selects it, and selecting a tab draws the tabs again and calls onShow with the tab's
 				// index and whether the map asked for the tab (fromMap). Returns the function that selects a tab by its index and
@@ -1740,109 +1756,142 @@
 				return {showTables: outageTables.length ? showTables : null, choose: choose};
 			}
 			['equipment', 'zones', 'restoration'].filter(function(key) { return document.getElementById(key + 'Map') !== null; }).forEach(setUpMap);
-			// The Outage timeline and Outage log sections, each with an Existing circuit and an Upgraded circuit tab of its own
-			// (setUpTabs), show the chosen tab's circuit, the existing circuit or the upgraded circuit, which is the existing circuit
-			// when nothing is proposed, as the maps' Upgraded circuit tabs show it then. The timeline's numbers come from the model
-			// (statistics), each tab's timeline and tables by cause and by failed component type, and the log is drawn from the
-			// outages' results on the tab's circuit. A click on a tab draws its own section again, and each table keeps its sort.
-			var STATISTICS_TABS = ['existing', 'upgraded'], statisticsNames = [out['portfolioNames'][0], upgradedRow ? upgradedRow.circuit : out['portfolioNames'][0]];
+			// The Outage timeline section shows both circuits side by side from the model's numbers (statistics). The Outage log
+			// section has an Existing circuit and an Upgraded circuit tab (setUpTabs) and is drawn from the outages' results on the
+			// chosen tab's circuit, the upgraded circuit being the existing circuit when nothing is proposed, as the maps' Upgraded
+			// circuit tabs show it then. A click on a tab draws the log again, and each table keeps its sort.
+			var statisticsNames = [out['portfolioNames'][0], upgradedRow ? upgradedRow.circuit : out['portfolioNames'][0]];
 			{% if 'timeline' in shown %}
-			// The Outage timeline, a column for each month of the record stacked by cause, a segment for each cause with an outage in
-			// the month, its customer outage time in hours on the tab's circuit, weighted on the Upgraded circuit tab by how often each outage
-			// still happens there (the model's statistics), in the plotly color of the cause's place among the run's causes
-			// (stats.causes), the same on both tabs. Its legend lists the record's causes in words in one row under the chart, in
-			// the order of the model's causes, a record of one cause too. With no dates, as with failure rates, the timeline's
-			// block is hidden. The section's heading is the chart's title, so the chart has none of its own.
-			// Both tabs take one y axis, from 0 to the taller tab's tallest month over 0.95, the headroom plotly's own range gave
-			// the chart, so that the two tabs read alike.
-			// The segments take no hover. Over each month with an outage on the tab a clear column as tall as the plot carries the
-			// hover, a trace after the causes' with no legend item, so that the causes keep plotly's colors. A double click on a
-			// cause in the legend shows that cause alone, or every cause when it is shown alone already or hidden, as plotly's own
-			// double click does, but the page does it, since plotly's would hide the clear columns too. While the mouse is on a
-			// month's column, plotly shows no label of its own, and the page's hover box (orHoverBox) shows the month in bold, a
-			// sentence on what its numbers are, a line for each of the month's causes that the legend shows, a swatch of the
-			// cause's color, its name and its customer outage time in hours, the largest first and equal ones in the causes'
-			// order, and with two or more such causes their total. The box sits at the top right of the plot for a month in the
-			// plot's left half (orTimelineAtRight) and at its top left for a month in the right half (orTimelineAtLeft), and hides
-			// when the mouse leaves the column, and a month whose causes are all hidden shows none.
-			var timelineChart = document.getElementById('timelineChart'), timelineHoverBox = document.getElementById('timelineHoverBox'), timelineTab = 0;
-			// The sentence of each tab's box. With nothing proposed the Upgraded circuit tab shows the existing circuit and its
-			// sentence.
-			var EXISTING_SENTENCE = 'Customer outage time of the outages that started this month on ' + NAMES.theExisting + ', by cause.';
-			var TIMELINE_SENTENCES = [EXISTING_SENTENCE, upgradedRow ? 'Customer outage time of the outages that started this month on ' + NAMES.theUpgraded + ', weighted by how often each outage still happens there.' : EXISTING_SENTENCE];
+			// The Outage timeline, for each month of the record with an outage a bar of the existing circuit and at its right one of
+			// the upgraded circuit, each stacked by cause, a segment for each cause with an outage in the month, its customer outage
+			// time in hours on the bar's circuit, weighted on the upgraded circuit by how often each outage still happens there (the
+			// model's statistics). When nothing is proposed the existing circuit's bars stand alone. A cause has on the existing
+			// circuit the plotly color of its place among the run's causes (stats.causes) and on the upgraded circuit that color
+			// halfway to white (tint). The legend under the chart has a group for each circuit, the existing circuit's at the left,
+			// each listing the record's causes in the order of the model's causes, as "Existing circuit, vegetation", and the chart
+			// is as tall as the legend's lines need. With no dates, as with failure rates, the timeline's block is hidden. The
+			// section's heading is the chart's title, so the chart has none of its own.
+			// The y axis runs from 0 to the tallest bar over 0.95, the headroom plotly's own range gave the chart.
+			// The segments take no hover. Over each bar a clear column as tall as the plot carries the hover, a trace of its circuit
+			// after the causes' with no legend item. A click on a legend entry hides or shows that entry alone. A double click on one
+			// shows it alone, or every entry when it is shown alone already or hidden, as plotly's own double click does, but the
+			// page does it, since plotly's would hide the clear columns too. While the mouse is on a bar's column, plotly shows no
+			// label of its own, and the page's hover box (orHoverBox) shows the month and the circuit in bold, a sentence on what the
+			// bar's numbers are, a line for each of the bar's causes that the legend shows, a swatch of its color, its name and its
+			// customer outage time in hours, the largest first and equal ones in the causes' order, and with two or more such causes
+			// their total. The box sits at the top right of the plot for a month in the plot's left half (orTimelineAtRight) and at
+			// its top left for a month in the right half (orTimelineAtLeft), and hides when the mouse leaves the column, and a bar
+			// whose causes are all hidden shows none.
+			var timelineChart = document.getElementById('timelineChart'), timelineHoverBox = document.getElementById('timelineHoverBox');
+			// The circuits of the chart and of the two tables, the existing circuit alone when nothing is proposed, each with its key in
+			// the model's numbers, its name alone and inside a sentence, and its hover box's sentence.
+			var TIMELINE_CIRCUITS = [{key: 'existing', name: NAMES.existing, inSentence: NAMES.theExisting,
+				sentence: 'Customer outage time of the outages that started this month on ' + NAMES.theExisting + ', by cause.'}].concat(upgradedRow ? [
+				{key: 'upgraded', name: NAMES.upgraded, inSentence: NAMES.theUpgraded,
+					sentence: 'Customer outage time of the outages that started this month on ' + NAMES.theUpgraded + ', weighted by how often each outage still happens there.'}] : []);
 			function monthName(month) {
 				// A month of the record, as "2023-04", in words, as "April 2023".
 				var parts = month.split('-');
 				return new Date(Date.UTC(Number(parts[0]), Number(parts[1]) - 1, 1)).toLocaleString('en-US', {month: 'long', year: 'numeric', timeZone: 'UTC'});
 			}
-			function timelineRange() {
-				// The y axis of both tabs, from the tallest month of each tab, the sum of its causes' hours.
-				var top = Math.max.apply(null, STATISTICS_TABS.map(function(key) {
-					var series = stats[key].timeline;
-					return Math.max.apply(null, stats.months.map(function(month, k) { return stats.causes.reduce(function(sum, cause) { return sum + (series[cause][k] || 0); }, 0); }));
-				}));
-				return [0, top / 60 / 0.95];
+			function tint(color) {
+				// A color of the form #1f77b4 halfway to white.
+				return '#' + [1, 3, 5].map(function(i) { return Math.round((parseInt(color.substr(i, 2), 16) + 255) / 2).toString(16); }).join('');
 			}
-			function renderTimeline(tab) {
+			function drawTimeline() {
 				if (!stats.months.length) { document.getElementById('timelineBlock').classList.add('orHidden'); return; }
-				timelineTab = tab;
-				timelineHoverBox.classList.add('orHidden');
-				var series = stats[STATISTICS_TABS[tab]].timeline, range = timelineRange(), drawn = drawnRange(range);
-				var traces = stats.causes.map(function(cause) {
-					return {type: 'bar', name: causeLabel(cause), x: stats.months, y: series[cause].map(function(minutes) { return minutes === null ? null : minutes / 60; }), hoverinfo: 'skip'};
+				var count = stats.causes.length, traces = [];
+				var totals = TIMELINE_CIRCUITS.map(function(circuit) {
+					// The minutes of each month's bar, null for a month with no outage.
+					var series = stats[circuit.key].timeline;
+					return stats.months.map(function(month, k) {
+						var parts = stats.causes.map(function(cause) { return series[cause][k]; }).filter(function(minutes) { return minutes !== null; });
+						return parts.length ? parts.reduce(function(sum, minutes) { return sum + minutes; }, 0) : null;
+					});
+				});
+				// The pair of a month spans 22.4 days around its first day, plotly's own width of a month's bar (the 28 days of the
+				// shortest month less a gap of a fifth), and each circuit has an equal share of it. plotly stacks the bars at one
+				// place on the axis, so each circuit's stand at the middle of its share. A place is
+				// a text, since plotly moves a number to the browser's time zone.
+				var DAY = 24 * 3600 * 1000, width = 22.4 * DAY / TIMELINE_CIRCUITS.length;
+				var places = TIMELINE_CIRCUITS.map(function(circuit, c) {
+					return stats.months.map(function(month) { return new Date(Date.parse(month + '-01') - 11.2 * DAY + (c + 0.5) * width).toISOString().slice(0, 19); });
+				});
+				var range = [0, Math.max.apply(null, [].concat.apply([], totals)) / 60 / 0.95], drawn = drawnRange(range);
+				TIMELINE_CIRCUITS.forEach(function(circuit, c) {
+					stats.causes.forEach(function(cause) {
+						traces.push({type: 'bar', name: circuit.name + ', ' + (out['causeWords'][cause] || cause), x: places[c], width: width, legendgroup: circuit.key,
+							y: stats[circuit.key].timeline[cause].map(function(minutes) { return minutes === null ? null : minutes / 60; }), hoverinfo: 'skip'});
+					});
 				});
 				// The clear columns, each from the bottom of the axis to its top, with a base of their own so that they stand
-				// apart from the stack.
-				var hasOutage = stats.months.map(function(month, k) { return stats.causes.some(function(cause) { return series[cause][k] !== null; }); });
-				traces.push({type: 'bar', x: stats.months, y: hasOutage.map(function(has) { return has ? drawn[1] - drawn[0] : null; }), base: stats.months.map(function() { return drawn[0]; }),
-					marker: {color: 'rgba(0, 0, 0, 0)'}, hoverinfo: 'none', showlegend: false});
-				Plotly.react('timelineChart', traces, {font: {size: 14}, barmode: 'stack', hovermode: 'closest', margin: {t: 20, b: 110, l: 90, r: 20}, yaxis: {title: 'Customer outage time (h)', range: range},
-					showlegend: true, legend: {orientation: 'h', traceorder: 'normal', x: 0.5, xanchor: 'center', y: -0.2, yanchor: 'top'}}, {displaylogo: false});
-			}
-			function showTimelineBox(event) {
-				// The box of the month under the mouse on the tab shown, of the causes the legend shows.
-				var k = event.points[0].pointNumber, xaxis = timelineChart._fullLayout.xaxis, series = stats[STATISTICS_TABS[timelineTab]].timeline;
-				var shown = stats.causes.map(function(cause, i) { return {i: i, cause: cause, value: series[cause][k]}; }).filter(function(c) {
-					return c.value !== null && timelineChart._fullData[c.i].visible === true;
+				// apart from the stacks.
+				TIMELINE_CIRCUITS.forEach(function(circuit, c) {
+					traces.push({type: 'bar', x: places[c], width: width, y: totals[c].map(function(total) { return total === null ? null : drawn[1] - drawn[0]; }),
+						base: stats.months.map(function() { return drawn[0]; }), marker: {color: 'rgba(0, 0, 0, 0)'}, hoverinfo: 'none', showlegend: false});
 				});
-				if (!shown.length) { timelineHoverBox.classList.add('orHidden'); return; }
-				shown.sort(function(a, b) { return (b.value - a.value) || (a.i - b.i); });
-				var lines = [TIMELINE_SENTENCES[timelineTab]].concat(shown.map(function(c) { return {color: plotColor('timelineChart', c.i), text: causeLabel(c.cause) + ' ' + hoursText(c.value)}; }));
-				if (shown.length > 1) { lines.push('Total ' + hoursText(shown.reduce(function(sum, c) { return sum + c.value; }, 0))); }
-				var inLeftHalf = xaxis.d2p(stats.months[k]) <= xaxis._length / 2;
-				timelineHoverBox.classList.toggle('orTimelineAtRight', inLeftHalf);
-				timelineHoverBox.classList.toggle('orTimelineAtLeft', !inLeftHalf);
-				showHoverBox(timelineHoverBox, null, monthName(stats.months[k]), lines);
-			}
-			function breakdown(id, first, tip, rows) {
-				// A table of the tab's outages by cause or by failed component type, an outage counted when it happens on the tab's
-				// circuit.
-				table(id, [[first, true, tip], ['Outages', false, 'How many outages happen on the tab\'s circuit.'], ['Outages / yr', false, 'How many of these outages happen in an average year.'],
-					['Customer outage time / yr', false, 'How long customers are without power in these outages in an average year, added up over every customer. Momentary interruptions are left out.']].concat(
-					SHOW_DOLLARS ? [['Customer cost / yr', false, 'What these outages cost the customers in an average year.']] : []),
-					rows.map(function(r) {
-						return [r.category ? causeLabel(r.category) : r.component_type, r.outages, num(r.outages_per_year, 2), hoursCell(r.customer_minutes_per_year)].concat(SHOW_DOLLARS ? [money(r.outage_cost_per_year)] : []);
-					}), null, null);
-			}
-			function renderTimelineSection(tab) {
-				var mine = stats[STATISTICS_TABS[tab]];
-				renderTimeline(tab);
-				breakdown('causeTable', 'Cause', 'What caused the outages. An outage counts under the cause of its first failed component.', mine.byCause);
-				breakdown('componentTable', 'Failed component type', 'The type of component that failed. An outage counts under the type of its first failed component.', mine.byComponent);
-			}
-			renderTimelineSection(0);
-			setUpTabs(document.getElementById('timelineTabs'), renderTimelineSection);
-			if (stats.months.length) {
+				// The plot is 290 px tall, and the legend starts 45 px under it with 20 px for each line.
+				var below = 65 + 20 * count;
+				// The months are the axis's ticks in a record of a few months, where plotly's own would be days.
+				var xaxis = Object.assign({type: 'date'}, stats.months.length <= 6 ? {tick0: stats.months[0] + '-01', dtick: 'M1', tickformat: '%b %Y'} : {});
+				Plotly.newPlot('timelineChart', traces, {font: {size: 14}, barmode: 'stack', height: 310 + below, hovermode: 'closest', margin: {t: 20, b: below, l: 90, r: 20},
+					xaxis: xaxis, yaxis: {title: 'Customer outage time (h)', range: range}, showlegend: true,
+					legend: {orientation: 'h', traceorder: 'grouped', groupclick: 'toggleitem', x: 0.5, xanchor: 'center', y: -45 / 290, yanchor: 'top'}}, {displaylogo: false});
+				// The upgraded circuit's colors, made from the ones plotly gave the existing circuit's traces.
+				if (TIMELINE_CIRCUITS.length > 1) {
+					Plotly.restyle('timelineChart', {'marker.color': stats.causes.map(function(cause, i) { return tint(plotColor('timelineChart', i)); })},
+						stats.causes.map(function(cause, i) { return count + i; }));
+				}
 				timelineChart.on('plotly_hover', showTimelineBox);
 				timelineChart.on('plotly_unhover', function() { timelineHoverBox.classList.add('orHidden'); });
 				timelineChart.on('plotly_legenddoubleclick', function(event) {
-					var causes = stats.causes.map(function(cause, i) { return i; }), clicked = event.curveNumber;
-					var alone = causes.every(function(i) { return i === clicked || timelineChart._fullData[i].visible !== true; });
+					var entries = traces.slice(0, count * TIMELINE_CIRCUITS.length).map(function(trace, i) { return i; }), clicked = event.curveNumber;
+					var alone = entries.every(function(i) { return i === clicked || timelineChart._fullData[i].visible !== true; });
 					var showAll = alone || timelineChart._fullData[clicked].visible !== true;
-					Plotly.restyle(timelineChart, {visible: causes.map(function(i) { return showAll || i === clicked ? true : 'legendonly'; })}, causes);
+					Plotly.restyle(timelineChart, {visible: entries.map(function(i) { return showAll || i === clicked ? true : 'legendonly'; })}, entries);
 					return false;
 				});
 			}
+			function showTimelineBox(event) {
+				// The box of the bar under the mouse, of its causes that the legend shows. The clear columns come after the causes' traces.
+				var point = event.points[0], k = point.pointNumber, count = stats.causes.length, c = point.curveNumber - count * TIMELINE_CIRCUITS.length;
+				var circuit = TIMELINE_CIRCUITS[c], xaxis = timelineChart._fullLayout.xaxis;
+				var shown = stats.causes.map(function(cause, i) { return {i: c * count + i, cause: cause, value: stats[circuit.key].timeline[cause][k]}; }).filter(function(s) {
+					return s.value !== null && timelineChart._fullData[s.i].visible === true;
+				});
+				if (!shown.length) { timelineHoverBox.classList.add('orHidden'); return; }
+				shown.sort(function(a, b) { return (b.value - a.value) || (a.i - b.i); });
+				var lines = [circuit.sentence].concat(shown.map(function(s) { return {color: plotColor('timelineChart', s.i), text: causeLabel(s.cause) + ' ' + hoursText(s.value)}; }));
+				if (shown.length > 1) { lines.push('Total ' + hoursText(shown.reduce(function(sum, s) { return sum + s.value; }, 0))); }
+				var inLeftHalf = xaxis.d2p(stats.months[k]) <= xaxis._length / 2;
+				timelineHoverBox.classList.toggle('orTimelineAtRight', inLeftHalf);
+				timelineHoverBox.classList.toggle('orTimelineAtLeft', !inLeftHalf);
+				showHoverBox(timelineHoverBox, null, monthName(stats.months[k]) + ', ' + circuit.name, lines);
+			}
+			function breakdown(id, first, tip, column, key) {
+				// A table of the outages by cause or by failed component type, a row for each one that an outage on either circuit has, in
+				// the order of the existing circuit's customers' cost, the largest first, and then the ones on the upgraded circuit alone.
+				// Under each measure it has a column for each circuit, an outage counted when it happens on that circuit, and 0 on a
+				// circuit where none does. When nothing is proposed each measure is one column.
+				var measures = [['Outages', 'How many outages happen', 'outages', function(v) { return num(v, 0); }],
+					['Outages / yr', 'How many of these outages happen in an average year', 'outages_per_year', function(v) { return num(v, 2); }],
+					['Customer outage time / yr', 'How long customers are without power in these outages in an average year, added up over every customer and without momentary interruptions,', 'customer_minutes_per_year', hoursCell]].concat(
+					SHOW_DOLLARS ? [['Customer cost / yr', 'What these outages cost the customers in an average year', 'outage_cost_per_year', money]] : []);
+				var both = TIMELINE_CIRCUITS.length > 1, rows = TIMELINE_CIRCUITS.map(function(circuit) { return stats[circuit.key][key]; });
+				var names = [].concat.apply([], rows).map(function(r) { return r[column]; }).filter(function(name, i, all) { return all.indexOf(name) === i; });
+				var headers = [].concat.apply([], measures.map(function(m) {
+					return TIMELINE_CIRCUITS.map(function(circuit) { return [both ? circuit.name : m[0], false, m[1] + ' on ' + circuit.inSentence + '.']; });
+				}));
+				table(id, [[first, true, tip]].concat(headers), names.map(function(name) {
+					var mine = rows.map(function(list) { return list.find(function(r) { return r[column] === name; }); });
+					return [column === 'category' ? causeLabel(name) : name].concat([].concat.apply([], measures.map(function(m) {
+						return mine.map(function(r) { return m[3](r ? r[m[2]] : 0); });
+					})));
+				}), null, null, both ? {groups: measures.map(function(m) { return {label: m[0], title: m[1] + ' on each circuit.', span: TIMELINE_CIRCUITS.length}; })} : null);
+			}
+			drawTimeline();
+			breakdown('causeTable', 'Cause', 'What caused the outages. An outage counts under the cause of its first failed component.', 'category', 'byCause');
+			breakdown('componentTable', 'Failed component type', 'The type of component that failed. An outage counts under the type of its first failed component.', 'component_type', 'byComponent');
 			{% endif %}
 			{% if 'outageLog' in shown %}
 			function renderOutages(tab) {
