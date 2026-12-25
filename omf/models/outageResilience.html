@@ -166,7 +166,7 @@
 		/* On a window narrower than omf's 1000 px page, the 720 px block of the NPV section moves to the card's left edge, so
 		   that the window shows it whole. */
 		@media (max-width:1000px) { div.orCentered.orFit { margin:0 10px; } }
-		/* The Cost reduction by upgrade table has eight columns, some of them of long text, so its text is a point smaller than
+		/* The Annual cost reduction by upgrade table has eight columns, some of them of long text, so its text is a point smaller than
 		   the other tables' and its cells a little narrower, and it stays as wide as its box. */
 		table#avoidedCostTable { font-size:11px; }
 		/* The bill of materials is 1,400 px wide, so that one cell of long text does not make its rows very tall. The browser
@@ -346,7 +346,7 @@
 	<div id="output">
 		<!-- The line at the top, in a card with no heading, gives the count of the run's warnings and links to the two logs, which
 		     hold every warning of the run and how its results were computed. Then come the main sections (the circuit upgrades'
-		     NPV, the annual outage costs, the cost reduction by upgrade, the three maps with the reliability metrics, the
+		     NPV, the annual outage costs, the annual cost reduction by upgrade, the three maps with the reliability metrics, the
 		     outage timeline, the outage log and the new backup generators after the restoration times map, and the bill of
 		     materials), and
 		     omf's own list of the run's files last. -->
@@ -378,10 +378,10 @@
 		</div>
 		{% endif %}
 		{% if 'costReductions' in shown %}
-		<!-- The Cost reduction by upgrade section holds in one card the savings chart with its headline and its hover box
+		<!-- The Annual cost reduction by upgrade section holds in one card the savings chart with its headline and its hover box
 		     (orHoverBox), hidden when nothing is proposed or the page shows no dollars, and under it its table across the card's
 		     whole width, in a block of its own that scrolls when it is long. -->
-		<p class="reportTitle">Cost reduction by upgrade</p>
+		<p class="reportTitle">Annual cost reduction by upgrade</p>
 		<div class="tightContent">
 			<div class="orHoverHost orHidden" id="costReductionHost">
 				<p id="costReductionHeadline"></p>
@@ -721,7 +721,7 @@
 			var summaryRows = out['summary'], byName = {};
 			summaryRows.forEach(function(r) { byName[r.circuit] = r; });
 			// ---------------------------------------------------------------------------------------------------------------
-			// The main sections are the circuit upgrades' NPV, the annual outage costs, the cost reduction by upgrade, the tables under the
+			// The main sections are the circuit upgrades' NPV, the annual outage costs, the annual cost reduction by upgrade, the tables under the
 			// equipment and protection zones maps, the reliability metrics, the outage timeline, the outage log, the new backup generators with the generator-supported loads and the bill of materials, for the
 			// circuit upgrades (the custom user upgrades and the greedy search's picks).
 			// Every chart takes plotly's own colors, which plotly gives its series by their places in the figure, and the page names
@@ -776,7 +776,7 @@
 			// ---------------------------------------------------------------------------------------------------------------
 			{% if 'npv' in shown %}
 			// The NPV section shows what the circuit upgrades cost and save over the Analysis Period in today's dollars, the
-			// Annual outage costs section what they save a year, the Cost reduction by upgrade section what each one saves, and
+			// Annual outage costs section what they save a year, the Annual cost reduction by upgrade section what each one saves, and
 			// the Bill of materials section what they cost up front, all computed by the model (npvChart, expectedCosts, avoidedCostTable,
 			// upfrontBreakdown), every value $0 when nothing is proposed.
 			var npv = out['upgradedNpv'], periodYears = num(settings.analysisYears, 2);
@@ -912,7 +912,7 @@
 			});
 			{% endif %}
 			{% if 'costReductions' in shown %}
-			// The Cost reduction by upgrade table (avoidedCostTable), under the same heading with a record and with
+			// The Annual cost reduction by upgrade table (avoidedCostTable), under the same heading with a record and with
 			// failure rates. With a record it has a row for each outage of each upgrade, by outage ID and on one outage in the order
 			// the upgrades went in. With failure rates it has a row for each upgrade with all of its outages. Then come the upgrades
 			// that change no outage, the None row and the Total row. An upgrade's parts are on lines of their own in its Upgrade
@@ -1235,7 +1235,7 @@
 				['Location', true, 'The element the equipment is on, or the count and length of the underground cable\'s spans, whose names open on a click.']],
 				equipmentTables.existing.map(function(r) { return [r.equipment, r.spans.length ? {text: r.location, spans: r.spans} : r.location]; }),
 				null, null, {map: 'equipment', finds: equipmentTables.existing.map(function(r) { return r.find; })});
-			// The Upgraded circuit table lists the circuit upgrades, a row each, in the order of the Cost reduction by
+			// The Upgraded circuit table lists the circuit upgrades, a row each, in the order of the Annual cost reduction by
 			// upgrade table, each upgrade at its lowest outage ID and the upgrades of one outage in the order they went in, then the
 			// ones that change no outage. A row's parts are on lines of their own in its Upgrade and Location cells, a custom user
 			// upgrade's name after its first line, and its outages on rows of their own, each with its own cells.

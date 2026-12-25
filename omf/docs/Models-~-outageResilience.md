@@ -405,7 +405,7 @@ The heading names the Analysis Period, the one place it counts. The chart gives 
 
 The chart gives the customers' sustained and momentary interruption costs and the utility's lost revenue, repair crews, restoration crews, repair materials and outage credits, a year on the Existing circuit and the Upgraded circuit. A column's hover box gives the cost on both and what the upgrades avoid.
 
-### Cost reduction by upgrade
+### Annual cost reduction by upgrade
 
 A headline gives the total, as "$210,779 saved for customers every year by 6 upgrades, 71% of today's outage costs". The chart under it starts with what outages cost customers a year on the Existing circuit and ends with what they still cost on the Upgraded circuit. Between the two each upgrade has one step, its savings on all its outages added up, the largest first. The step's hover box lists the outages, or with failure rates gives their count. With many upgrades the ten that change the cost the most have a step each and one more step, as "13 more upgrades", holds the rest. An upgrade that saves nothing has no step, and one that raises the cost has a step the other way. The steps are sorted by size, not in the order the upgrades went in, which is the order the savings are credited in. Without upgrades there is no headline and no chart.
 

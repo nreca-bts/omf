@@ -79,7 +79,7 @@ sections. NPV over the Analysis Period holds a chart of the customers' and the u
 column with its hover text (npvTooltips).
 Annual outage costs holds two charts side by side, the parts of the customers' and of the utility's cost of
 outages a year on the existing circuit and on the upgraded circuit, each column with its part's hover text (costTooltips).
-Cost reduction by upgrade holds a waterfall chart from the existing circuit's customers' cost of outages a year down to the
+Annual cost reduction by upgrade holds a waterfall chart from the existing circuit's customers' cost of outages a year down to the
 upgraded circuit's, a step for each upgrade's savings, which the page draws from its table's rows, and the table, with a record a row for each outage of each upgrade and with failure
 rates a row for each upgrade, each with its parts, the outage's cost, what the upgrade avoids there, each outage's
 change credited first to the custom user upgrades and then to the search's picks in the order it picked them, and a
@@ -997,7 +997,7 @@ LATERAL_HEAD_RULES = ('lateralAmps', 'longLateral', 'treeLateral', 'treeFailures
 DEVICE_PLACE_RULES = ('busyFuse', 'branchHead', 'splitPoint', 'costlyLoad')
 JOINED_CLAUSES = {'longLateral': 'that is ' + PLACEMENT_RULES['longLateral'], 'treeFailures': 'that has tree-caused failures'}
 
-# The tables of the circuit upgrades list at most this many outages in a cell and then how many more. The Cost
+# The tables of the circuit upgrades list at most this many outages in a cell and then how many more. The Annual cost
 # reduction by upgrade table's components cell with failure rates lists the outages with the most avoided cost
 # first, its None row with a record lists its outages a line each in order of ID, and the Upgraded circuit table under the
 # equipment map lists an upgrade's outages in order of ID, a line each. Every outage is in AVOIDED_COST_FILE.
@@ -1012,7 +1012,7 @@ TABLE_MIN_CREDIT = 0.005
 # before this rounding, so a row whose times a year read 0.0 can carry a small yearly cost.
 # The file's times are in seconds instead, to SECONDS_DECIMALS.
 OUTAGE_ROW_DECIMALS = 4
-# The Cost reduction by upgrade table by outage, with a record and with failure rates alike (avoidedCostTable), and
+# The Annual cost reduction by upgrade table by outage, with a record and with failure rates alike (avoidedCostTable), and
 # its columns. An outage's failed components are a list separated by spaces, and its cause codes and its failed components'
 # type codes lists of each code once, separated by spaces.
 AVOIDED_COST_FILE = 'customer_outage_cost_reductions_by_upgrade.csv'
@@ -1020,7 +1020,7 @@ AVOIDED_COST_COLUMNS = ('upgrade_type', 'option', 'upgrade_turn', 'outage_id', '
 	'outage_cost_reduction_per_year', 'avoided_share_of_remaining', 'avoided_share_of_whole', 'description', 'placement_rule', 'device_settings')
 # The table's title on the page and in its lines of METHODS_LOG_FILE, the same with a record (a row for each outage of each
 # upgrade) and with failure rates (a row for each upgrade).
-AVOIDED_COST_TITLE = 'Cost reduction by upgrade'
+AVOIDED_COST_TITLE = 'Annual cost reduction by upgrade'
 PROTECTION_ZONES_FILE = 'existing_vs_upgraded_protection_zones.csv'
 GENERATOR_SURVIVAL_FILE = 'generator_survival_curves.csv'
 # The loads of the islands, a row each (islandLoadRows), which a run without islands does not write.
@@ -9000,7 +9000,7 @@ class GreedySearch(Optimizer):
 	# picks, parallel to chosen, remembers for each option of the portfolio the step it entered at (None for an installed
 	# one) and, for a swap, the option it replaced and that one's step (a step also carries replaced_step). accepted holds
 	# every installed option and then every step in order as (option, the option it replaced or None, the Result after it),
-	# for the pick-order credits of the Cost reduction by upgrade table (pickOrderShares), worked out again without the picks the
+	# for the pick-order credits of the Annual cost reduction by upgrade table (pickOrderShares), worked out again without the picks the
 	# removal pass drops (replay, which puts the portfolio to evaluate in place of a Result the drops changed). drops holds
 	# those picks in the order they went, with their numbers.
 	REMOVAL_VERDICTS = ('kept in the removal pass', 'dropped in the removal pass')
@@ -9472,7 +9472,7 @@ class GreedySearch(Optimizer):
 			self.accepted = self.replay(dropped)
 
 	def replay(self, dropped):
-		''' The pick-order chain (accepted) again without the dropped picks, for the credits of the Cost reduction by upgrade
+		''' The pick-order chain (accepted) again without the dropped picks, for the credits of the Annual cost reduction by upgrade
 		table (pickOrderShares). It holds every installed option and step in the order they went in, each on the portfolio it left
 		with the dropped picks taken out, so the credits add up to the portfolio that is left. A pick a dropped pick had replaced is
 		out of every step too, since the portfolio holds neither, and a step that only changed such picks is left out. A swap
@@ -9604,7 +9604,7 @@ def statistics(outages, existingResult, upgradedResult):
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# The page's main sections, the circuit upgrades' NPV, the annual outage costs, the cost reduction by upgrade, the generator-supported loads, the reliability metrics, and the protection zones of the map
+# The page's main sections, the circuit upgrades' NPV, the annual outage costs, the annual cost reduction by upgrade, the generator-supported loads, the reliability metrics, and the protection zones of the map
 # (zoneReliability, above).
 # ----------------------------------------------------------------------------------------------------------------------
 
@@ -9645,7 +9645,7 @@ def upgradeType(option):
 	return ' + '.join(dict.fromkeys(partType(option, m) for m in option.upgrades if not isinstance(m, GeneratorEquipment)))
 
 def partLine(feeder, option, part):
-	''' A part's line in the Upgrade cell of the Cost reduction by upgrade table, its type's words (partWords,
+	''' A part's line in the Upgrade cell of the Annual cost reduction by upgrade table, its type's words (partWords,
 	without a custom user upgrade's name) and its place. A device or animal guard is "at" its element ("Three-phase recloser at
 	l_3030_3035"), line work "on" its unit ("Vegetation trimming on backbone of zone l_3030_3035"), a tie between its two buses
 	("Tie bus2034 to bus3001"), a generator at its load, with its islanding switch and disconnect on lines of their own and no
@@ -9668,7 +9668,7 @@ def partLine(feeder, option, part):
 		return f'Remote control at {device}{feeder.label(part.component)}'
 	return f'{words} at {feeder.label(part.component)}'
 
-# How an upgrade lowers an outage's cost, as the description of its row in the Cost reduction by upgrade table
+# How an upgrade lowers an outage's cost, as the description of its row in the Annual cost reduction by upgrade table
 # says it (reasonsBetween), in the order the description joins them. Preventing the outage stands alone.
 REASON_WORDS = {'prevent': 'by preventing the outage', 'lessOften': 'by making the outage happen less often', 'keep': 'by keeping more loads energized during the outage',
 	'sooner': 'by restoring loads sooner during the outage'}
@@ -9677,7 +9677,7 @@ def loadInterruptions(result, momentaryMinutes):
 	''' Each outage's loads in a Result with details, a DataFrame indexed by (outage_id, load) with how often the load is
 	interrupted a year (rate, the sum of its rows' outages_per_year in Result.interruptions, a row for each interval a load is
 	out in each case of an outage), how often for longer than momentaryMinutes, the Momentary Threshold (sustainedRate), and
-	the minutes of those sustained interruptions a year (sustainedMinutes). The reasons of the Cost reduction by upgrade
+	the minutes of those sustained interruptions a year (sustainedMinutes). The reasons of the Annual cost reduction by upgrade
 	table compare two of these (reasonsBetween). '''
 	table = result.interruptions
 	sustained = table['minutes'] > momentaryMinutes
@@ -9791,7 +9791,7 @@ def pickOrderShares(evaluator, accepted, options):
 
 def outageCredits(feeder, outages, options, saved, fuel, existingResult, upgradedResult):
 	''' The circuit upgrades' pick-order credits on each outage, the numbers of the page's two tables of the circuit
-	upgrades, the Cost reduction by upgrade table (avoidedCostTable) and the Upgraded circuit table under the
+	upgrades, the Annual cost reduction by upgrade table (avoidedCostTable) and the Upgraded circuit table under the
 	equipment map (equipmentUpgradedTable), in the customers' cost of outages a year. Returns (outageCosts, credits).
 	- outageCosts, a DataFrame by outage id in the order of outages, with what the outage costs on the existing circuit (the
 	  outage's whole yearly cost) and on the upgraded circuit, the change, its failed components, their types (each joined by
@@ -9840,7 +9840,7 @@ def optionSettings(feeder, options, state, fuseBlowing):
 			settings[option.name] = ' '.join(f'At {feeder.label(element)}, {text[0].lower()}{text[1:]}' for element, text in sentences)
 	return settings
 
-# The ordinals of the Cost reduction by upgrade table's descriptions in words, First to Tenth (ordinalWord).
+# The ordinals of the Annual cost reduction by upgrade table's descriptions in words, First to Tenth (ordinalWord).
 ORDINAL_WORDS = ('First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth', 'Ninth', 'Tenth')
 
 def ordinalWord(turn):
@@ -9875,7 +9875,7 @@ def typesOfMany(types):
 	return ', '.join(sorted(counts, key=lambda kind: -counts[kind]))
 
 def noneLines(untouched):
-	''' List the outages of the None row of the Cost reduction by upgrade table with a record, a line each.
+	''' List the outages of the None row of the Annual cost reduction by upgrade table with a record, a line each.
 	untouched are the outages no circuit upgrade changes (rows of outageCredits' outageCosts). The lines run in order of
 	ID (_naturalKey, so 5 before 11), each with the outage's ID, its cause in words, its failed components, their types and
 	its whole cost a year on the existing circuit, so that one outage reads across on one line. At most TABLE_OUTAGE_LIMIT
@@ -9890,7 +9890,7 @@ def noneLines(untouched):
 	return lines
 
 def upgradeParts(feeder, option):
-	''' The parts of an upgrade's row in the Cost reduction by upgrade table, a line each in its Upgrade cell (partLine, a
+	''' The parts of an upgrade's row in the Annual cost reduction by upgrade table, a line each in its Upgrade cell (partLine, a
 	custom user upgrade's name after the first line in parentheses). A generator's fuel is a row of the bill of materials
 	alone. An island's name follows its line as a custom user upgrade's does. '''
 	parts = [{'line': partLine(feeder, option, m)} for m in option.upgrades]
@@ -9899,7 +9899,7 @@ def upgradeParts(feeder, option):
 	return parts
 
 def avoidedCostTable(feeder, outages, options, saved, fuel, reasons, existingResult, upgradedResult, byUpgrade=False, settings=None):
-	''' The table of the section "Cost reduction by upgrade" (AVOIDED_COST_TITLE), and its
+	''' The table of the section "Annual cost reduction by upgrade" (AVOIDED_COST_TITLE), and its
 	results file (AVOIDED_COST_FILE), in the customers' cost of outages a year, each outage's change credited to the circuit upgrades in
 	the order they went in, the custom user upgrades first and then the search's picks, an option that replaced an earlier
 	pick in that pick's place (pickOrderShares, outageCredits). Returns (table, the file's rows).
@@ -10303,7 +10303,7 @@ def upfrontBreakdown(options):
 	slices['upfront_cost'] = _rounded(slices['upfront_cost'], 2)
 	return slices.to_dict('records')
 
-# The Cost reduction by upgrade table's note on how each outage's savings are credited (pickOrderShares), the custom
+# The Annual cost reduction by upgrade table's note on how each outage's savings are credited (pickOrderShares), the custom
 # user upgrades in the order of their file with no Budget and the best benefit/cost first with one (PICK_ORDER_USER).
 PICK_ORDER_NOTE = ('Each row shows what the upgrade added when it went in, on top of the upgrades before it. The custom user upgrades go in first, {order}, '
 	'and then the search\'s picks in the order it picked them. When upgrades help the same outage, the one that went in '
@@ -10319,7 +10319,7 @@ ZONE_COUNT_NOTE = ('Each zone counts only its own lines, loads and customers, th
 	'in the outer zone\'s, so the rows add up to the circuit. Loads in zone and nested zones alone counts every load below the zone\'s device, the loads of the zones nested '
 	'in it included, and every load of the circuit for the source. The model assumes a fuse on every service transformer without a protective device of its own, {fuses} in '
 	'this circuit. Such a fuse is not a zone, and its loads count in the zone above.')
-# The Cost reduction by upgrade table's note on generators, when the circuit upgrades hold one.
+# The Annual cost reduction by upgrade table's note on generators, when the circuit upgrades hold one.
 GENERATOR_NOTE = ('Each backup generator carries 100% of its load: it is sized to the load\'s peak demand, with a day of fuel at its average demand, behind its own '
 	'transfer switch and disconnect. When a sustained outage starts, the load is out for 10 seconds while the generator starts and takes over, then runs until '
 	'power returns or the fuel runs out.')
@@ -10349,13 +10349,13 @@ def noteLines(notes, names=OWN_NAMES):
 def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), serviceFuses=0, counted=False, generators=False, restorationNotes=(), grouped=False):
 	''' The notes on the page's charts and tables, which the methods log holds after its other lines (noteLines), keyed as
 	NOTE_NAMES keys them, with the run's own numbers where a note quotes an input. They are the notes on the NPV section's
-	chart, on the customer side and the utility side of the Annual outage costs section's chart, on the Cost
+	chart, on the customer side and the utility side of the Annual outage costs section's chart, on the Annual cost
 	reduction by upgrade chart (with circuit upgrades alone, since the page has no chart without them) and table, on the Existing circuit and Upgraded circuit tables under the equipment map, on the restoration
 	times map (restorationNotes, from writeMap), on the reliability metrics charts, on the outage
 	timeline (with a record of outages alone, since failure rates have no timeline), its tables by cause and by failed
 	component type and its Outage log, on the generator-supported loads table, on the tables under the protection zones map
 	and on the bill of materials. options are the circuit upgrades (GENERATOR_NOTE when one is a generator, the
-	custom user upgrades' note when one is a custom user upgrade, the tie length note when one holds a new tie), noneRow is the Cost reduction by upgrade table's None row (its note only when there is one), dropped names
+	custom user upgrades' note when one is a custom user upgrade, the tie length note when one holds a new tie), noneRow is the Annual cost reduction by upgrade table's None row (its note only when there is one), dropped names
 	the picks the search's removal pass dropped (its note, after the pick-order note, only when there are some),
 	serviceFuses is how many fuses the model assumes on service transformers (the notes of the equipment map's Existing
 	circuit table and of both tables under the protection zones map), counted says whether a components cell of the table
@@ -10369,7 +10369,7 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'recloser\'s benefit is scored from recorded data.') if p['outageSource'] == 'outages' else (f'With failure rates, each {DEFAULT_RATES} row\'s '
 		f'share_of_failures_cleared_by_reclosing is the share of its failures that a reclosing device (a breaker or recloser above them) turns into a {BLINK_SECONDS:g}-second '
 		'momentary interruption, and the rest last the repair time.')
-	# The Cost reduction by upgrade table's notes open with what the search selects the default model upgrades on and,
+	# The Annual cost reduction by upgrade table's notes open with what the search selects the default model upgrades on and,
 	# when custom user upgrades are among the circuit upgrades, that they are in whatever their benefit/cost.
 	selection = []
 	if p['defaultModelUpgrades'] == 'on':
@@ -10404,7 +10404,7 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 			'by + failed together in one outage.')
 	avoidedCosts.append('The same upgrade can appear in multiple rows because it avoids multiple outages. An outage\'s cost is counted once in the Total row, though the outage has '
 		'a row for each upgrade that avoids part of it.')
-	# The Cost reduction by upgrade chart's notes say what its bars are and why its order is not the order of the credit.
+	# The Annual cost reduction by upgrade chart's notes say what its bars are and why its order is not the order of the credit.
 	costReductionChart = [f'The first bar is what outages cost customers a year on {names.theExisting}, and the last bar is what they still cost on {names.theUpgraded}. Each upgrade has one step '
 		'between them, its savings on all of its outages added up. An upgrade that saves nothing has no step and is in the table alone, and one that raises the cost has a step the other way. When '
 		'many upgrades change the cost, the ones that change it the most have a step each and one more step holds the rest.',
@@ -10933,7 +10933,7 @@ def equipmentUpgradedTable(feeder, outages, options, saved, fuel, existingResult
 	- An option's outages, on lines of their own, are those its credit changes by more than TABLE_MIN_CREDIT, in order of ID
 	  (_naturalKey, so 2 before 10), each with its ID, its causes, its failed components and their types in the components'
 	  order. At most TABLE_OUTAGE_LIMIT of them, then a line "+N more".
-	- The rows run as the Cost reduction by upgrade table's rows do with a record, each upgrade at its lowest
+	- The rows run as the Annual cost reduction by upgrade table's rows do with a record, each upgrade at its lowest
 	  outage ID and the upgrades of one outage in the order they went in, and then the options that change no outage, such as
 	  a custom user upgrade that changes none, in that order too.
 	- find, the names a click on a row finds on the map, the lines, the buses at their ends and the load dots the map's Upgraded
@@ -10957,7 +10957,7 @@ def equipmentUpgradedTable(feeder, outages, options, saved, fuel, existingResult
 		for m in option.upgrades:
 			location, spans = partLocation(feeder, m)
 			parts.append({'upgrade': partWords(option, m), 'location': location, 'spans': spans})
-		# A custom user upgrade's name follows its first line alone, in parentheses, as in the Cost reduction by upgrade
+		# A custom user upgrade's name follows its first line alone, in parentheses, as in the Annual cost reduction by upgrade
 		# table (upgradeParts), so the cell shows it once.
 		if option.origin in ('custom user upgrade', 'island'):
 			parts[0]['upgrade'] += f' ({option.name})'
@@ -10966,8 +10966,8 @@ def equipmentUpgradedTable(feeder, outages, options, saved, fuel, existingResult
 		row = {'option': option.name, 'description': option.description, 'placement_rule': option.rule, 'device_settings': settings.get(option.name, ''), 'parts': parts,
 			'lines': lines(shown), 'find': itemNames(items)}
 		# Each part's line for the table under the restoration times map, its type as the Upgrade cell has it and its place as
-		# the Location cell has it. The remote control of a new tie's own switch reads as its line in the Customer outage cost
-		# reductions by upgrade table, "Remote control at the tie's switch" (partLine).
+		# the Location cell has it. The remote control of a new tie's own switch reads as its line in the Annual cost
+		# reduction by upgrade table, "Remote control at the tie's switch" (partLine).
 		partLines = [partLine(feeder, option, m) if isinstance(m, TieRemoteControl) and not m.component else f'{part["upgrade"]} at {part["location"]}'
 			for m, part in zip(option.upgrades, parts)]
 		# Where the row goes, at its lowest outage ID in the order the upgrades went in, or after every outage when it changes none.
@@ -11549,7 +11549,7 @@ class Explainer:
 		return f'{kind} {self.feeder.labels.get(facts[0], name)} would carry {facts[1]:,.0f}% of its emergency rating, over the Maximum Loading of {engine.maxLoadingPct:g}%'
 
 	def upgradeSentences(self, outage):
-		''' How the circuit upgrades other than the islands and generators change an outage, in the words of the Cost reduction by
+		''' How the circuit upgrades other than the islands and generators change an outage, in the words of the Annual cost reduction by
 		upgrade table (REASON_WORDS), and how often the outage still happens (frequencyNote). '''
 		sentences = []
 		lower = frequencyNote(outage, self.existingResult, self.result, self.names) if self.result is not self.existingResult else None
@@ -12605,7 +12605,7 @@ def work(modelDir, inputDict):
 		if sweep['notes']:
 			_addNote(warnings, f'{sweep["option"]}: {sweep["notes"]}')
 	stats = statistics(outages, existingResult, upgradedResult)
-	# The page's main sections hold the circuit upgrades' NPV values, the annual outage costs, the cost
+	# The page's main sections hold the circuit upgrades' NPV values, the annual outage costs, the annual cost
 	# reduction by upgrade (each outage's change credited in the order they went in), the outage statistics of each circuit, the new
 	# backup generators with the generator-supported loads and the reliability metrics of the existing circuit and the upgraded circuit, and the zones of the upgraded circuit,
 	# each marked existing or new with its indices on the existing circuit and on the upgraded circuit (PROTECTION_ZONES_FILE).
@@ -12635,7 +12635,7 @@ def work(modelDir, inputDict):
 	for row in outageRows:
 		for name, texts in explanations.items():
 			row['results'][name]['outage_time_explanation'] = texts[row['outage_id']]
-	# The Cost reduction by upgrade table, a row for each outage of each upgrade with a record and a row for each upgrade
+	# The Annual cost reduction by upgrade table, a row for each outage of each upgrade with a record and a row for each upgrade
 	# with failure rates, and its results file with a row for each outage of each upgrade either way.
 	avoidedTable, avoidedRows = avoidedCostTable(feeder, outages, options, saved, fuelShares, reasons, existingResult, upgradedResult, p['outageSource'] == 'rates', deviceSettings)
 	# The tables under the equipment map, one per tab, Existing circuit with the existing equipment and Upgraded circuit with the
@@ -12721,7 +12721,7 @@ def work(modelDir, inputDict):
 	if not KEEP_RUNTIME_FILE_DIRECTORY:
 		shutil.rmtree(runtimeDir)
 	return {
-		# The values of the NPV section (npvChart) with their hover texts (npvTooltips), of the Cost reduction by upgrade section's
+		# The values of the NPV section (npvChart) with their hover texts (npvTooltips), of the Annual cost reduction by upgrade section's
 		# chart and table (avoidedCostTable) and of the Bill of materials section's pie (upfrontBreakdown).
 		'upgradedNpv': npvValues,
 		'npvTooltips': npvTooltips(p),
