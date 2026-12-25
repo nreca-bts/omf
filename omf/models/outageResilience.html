@@ -15,14 +15,17 @@
 		button#feederButton { display:block; width:125px; }
 		/* The form's line breaks, and the report tables. */
 		div.orBreak { height:0; }
-		table.orTable { border-collapse:collapse; width:100%; font-size:12px; }
-		table.orTable th, table.orTable td { border:1px solid #ccc; padding:3px 6px; text-align:right; vertical-align:top; }
-		/* The fixed header starts 1 px above its box's edge, since with collapsed borders its background starts up to 1 px below
-		   its own edge and the rows would show there. On paper it is not fixed, or it can print over the rows. */
-		table.orTable th { position:sticky; top:-1px; background:white; }
-		@media print { table.orTable th { position:static; } }
+		table.orTable { border-collapse:separate; border-spacing:0; border-left:1px solid #ccc; width:100%; font-size:12px; }
+		table.orTable th, table.orTable td { border:solid #ccc; border-width:0 1px 1px 0; padding:3px 6px; text-align:right; vertical-align:top; }
+		/* The borders are not collapsed, since collapsed borders scroll away under a fixed header: a cell draws its right and bottom
+		   lines, the first header row the top line and the table the left line. On paper no header is fixed, or it can print over
+		   the rows, or white, or it can cover the lines beside it, and a scroll box shows every row. */
+		table.orTable thead tr:first-child th { border-top-width:1px; }
+		table.orTable th { position:sticky; top:0; background:white; }
+		@media print { table.orTable th { position:static; background:none; } }
 		table.orTable td.text, table.orTable th.text { text-align:left; }
 		div.orScroll { max-height:520px; overflow:auto; }
+		@media print { div.orScroll { max-height:none; overflow:clip; } }
 		/* A line of text in a card, the line at the top that gives the run's warnings and logs and the line of the Backup
 		   generators section when no generator is proposed. */
 		div.orNote { padding:6px 10px; font-size:13px; }
@@ -525,8 +528,7 @@
 				});
 				// A table whose rows a click finds on the map gives each row a whole tbody of its own and has no other, so a row's
 				// lines highlight together and a click anywhere on them finds the row's names. Every other table has one tbody for all
-				// of its rows. No tbody is ever empty, since with collapsed borders Firefox then paints none of the table's body
-				// borders.
+				// of its rows. No tbody is ever empty.
 				if (t.map) {
 					html += rows.map(function(row, i) {
 						return '<tbody' + (row.find.length ? ' class="orFind" data-row="' + row.order + '" title="Click to find it on the map."' : '') + '>' + bodies[i] + '</tbody>';
