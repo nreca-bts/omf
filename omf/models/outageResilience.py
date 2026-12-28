@@ -180,7 +180,7 @@ DEFAULT_CRITICAL_LOADS = 'input_criticalLoads.csv'
 # and the 13-outage record under its own name.
 BUNDLED_GROUP = 'outage-resilience'
 BUNDLED_NAMES = {DEFAULT_OUTAGES: 'iowa-240-four-outages-2024-2025.csv', TEST_OUTAGES: TEST_OUTAGES, DEFAULT_RATES: 'brown-typical-failure-rates.csv', DEFAULT_CUSTOMERS: 'iowa-240-water-well-customer.csv',
-	DEFAULT_CUSTOM_USER_UPGRADES: 'iowa-240-feeder-3-trim-and-recloser.csv', DEFAULT_COSTS: 'cooperative-upgrade-costs-and-lives.csv'}
+	DEFAULT_CUSTOM_USER_UPGRADES: 'iowa-240-feeder-3-work-plan.csv', DEFAULT_COSTS: 'cooperative-upgrade-costs-and-lives.csv'}
 
 def bundledName(name):
 	''' The bundled file of the file a model directory names name (BUNDLED_NAMES), as a path under omf's examples folder,
@@ -252,7 +252,7 @@ INPUTS = [
 		'Rows only for the loads that need what the circuit does not say, a customer class or outage costs of their own. The columns are load_name, customer_class, cost_per_interruption, value_of_lost_load and description. For example, the bundled file gives load_2029 of iowa240, a water well pumping station serving about 900 people, a value of lost load of $600 a kWh for the water service they lose. For another circuit, clear this file or upload one of that circuit\'s own loads.', optional=True),
 	# Custom user upgrades.
 	_input('customUserUpgrades', 'file', DEFAULT_CUSTOM_USER_UPGRADES, SECTIONS[3], 'Custom User Upgrades',
-		'What the user wants built, which the model installs whatever its benefit/cost. One row per upgrade of any of twelve kinds, placed by its two buses, and rows that share an upgrade_id form one custom user upgrade. For example, the bundled file holds trimming and a recloser on the backbone of iowa240\'s feeder 3. For another circuit, clear this file or upload one of that circuit\'s own.', optional=True),
+		'What the user wants built, which the model installs whatever its benefit/cost. One row per upgrade of any of twelve kinds, placed by its two buses, and rows that share an upgrade_id form one custom user upgrade. For example, the bundled file holds trimming and a recloser on the backbone of iowa240\'s feeder 3 and a standby generator for a home on it, which does not pay. For another circuit, clear this file or upload one of that circuit\'s own.', optional=True),
 	# Default model upgrades.
 	_input('defaultModelUpgrades', 'choice', 'on', SECTIONS[4], 'Default Model Upgrades',
 		'With On the model generates its own options from the circuit, and the greedy search adds the ones that pay to the custom user upgrades. With Off it generates none, so the circuit upgrades are the custom user upgrades alone. For example, On has the model propose what a utility\'s own planning rules would.',
@@ -11175,7 +11175,7 @@ def outageTotal(outage, existingResult, result, upgradedTab, momentaryMinutes):
 	- On the Upgraded circuit tab a total under half a second is "(actual)", whatever made it so, an outage the upgrades
 	  prevent, one that leaves no sustained interruption or one weighted down to nearly nothing.
 	- Otherwise it is "(weighted)" when the upgrades make the outage happen less often than on the existing circuit
-	  (frequencyRatio under 1, the test that gives outageCalculation its line on how often), as "66.5 h (weighted)", or when
+	  (frequencyRatio under 1, the test that gives outageCalculation its line on how often), as "62.8 h (weighted)", or when
 	  the outage can go more than one way under result (goesMoreThanOneWay with momentaryMinutes, the Momentary Threshold),
 	  so that its total is an average over the ways.
 	- Every other total on the Upgraded circuit tab is "(actual)", as "25.3 h (actual)".
@@ -11193,10 +11193,10 @@ def outageCalculation(outage, existingResult, result, momentaryMinutes, names=OW
 	- The first line groups the customers with a sustained interruption in the outage by their time out when it happens under
 	  result, each load's interruptions longer than momentaryMinutes averaged over the ways the outage can go there
 	  (Result.interruptions), the numbers that outageRows['customer_minutes'] sums. The groups go from the shortest time to
-	  the longest, the loads whose hours read alike in one group, each as "18 customers x 4.93 h", its hours with two
-	  decimals. They are joined by " + ", then come " = " and their sum with one decimal (hoursWords), as "88.7 h".
+	  the longest, the loads whose hours read alike in one group, each as "17 customers x 4.93 h", its hours with two
+	  decimals. They are joined by " + ", then come " = " and their sum with one decimal (hoursWords), as "83.8 h".
 	- An outage that happens less often under result than on the existing circuit (frequencyRatio under 1) has a second line
-	  that weights the sum by frequencyShare, as "x 75% as often as on the existing circuit = 66.5 h".
+	  that weights the sum by frequencyShare, as "x 75% as often as on the existing circuit = 62.8 h".
 	The last line ends in the tab's total. An outage with no sustained interruption under result, as one that does not happen
 	there, has the one line "No customer has a sustained interruption." Raises an exception when the groups do not add up to
 	the outage's customer-minutes. The result needs its details. '''

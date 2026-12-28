@@ -81,7 +81,7 @@ def _deadLoads(feeder, runner, elementsOut):
 
 
 def _writeTestData():
-    ''' Regenerate the six bundled files iowa-240-four-outages-2024-2025.csv, iowa-240-thirteen-outages-2023-2025.csv, iowa-240-water-well-customer.csv, iowa-240-feeder-3-trim-and-recloser.csv,
+    ''' Regenerate the six bundled files iowa-240-four-outages-2024-2025.csv, iowa-240-thirteen-outages-2023-2025.csv, iowa-240-water-well-customer.csv, iowa-240-feeder-3-work-plan.csv,
 	cooperative-upgrade-costs-and-lives.csv and brown-typical-failure-rates.csv for the bundled iowa240 feeder, each in omf's examples folder under
 	its bundled name (BUNDLED_NAMES, bundledFile), brown-typical-failure-rates.csv as static/examples/outage-resilience/brown-typical-failure-rates.csv.
 	Usage: python -c "from tests import test_outage_resilience; test_outage_resilience._writeTestData()", in omf's checkout
@@ -95,8 +95,9 @@ def _writeTestData():
 	iowa-240-four-outages-2024-2025.csv, the default, is four outages adapted from it over two years, also from a fixed table. iowa-240-water-well-customer.csv holds one
 	row, load_2029 with a value of lost load of $600 a kWh as a water well pumping station serving about 900 people (every
 	other load's class from its phases), so that the default run proposes a generator and a user sees the New backup generators
-	section filled. The custom user upgrades file holds two rows on the backbone of feeder 3, trimming from bus3030 to bus3053
-	and a recloser on l_3030_3035, so that a run with it installs custom user upgrades before its search. The costs file
+	section filled. The custom user upgrades file is a work plan for feeder 3, trimming from bus3030 to bus3053 and a recloser on
+	l_3030_3035 on its backbone and a standby generator for the home at load_3056, which does not pay, so that a run with it
+	installs custom user upgrades before its search and warns of one. The costs file
 	holds the default costs, lives and maintenance of the generated options, and the
 	failure rates file Brown's typical values, the overhead backbone and laterals apart, the overhead rates split by cause, and
 	rows of their own for service transformers, the substation transformer and voltage regulators. '''
@@ -138,10 +139,12 @@ def _writeTestData():
     pd.DataFrame([['load_2029', '', '', 600, 'water well pumping station serving about 900 people']], columns=list(model.CUSTOMER_COLUMNS + model.CUSTOMER_OPTIONAL)).to_csv(
         bundledFile(model.DEFAULT_CUSTOMERS), index=False)
     # The custom user upgrades file holds two rows on the backbone of feeder 3 that share the span l_3030_3035, a pair that does
-    # not conflict. Trimming covers the six overhead spans from bus3030 to bus3053, 1,260 ft, and the recloser sits on
-    # l_3030_3035. Both leave up_front_cost blank, so the default costs price them, $6,300 and $40,000, and the default run's
-    # search works with the $203,700 they leave of its $250,000 Budget.
-    pd.DataFrame([[1, 'Trimming on the backbone of feeder 3', 'vegetation', 'bus3030', 'bus3053', ''], [2, 'Recloser on the backbone of feeder 3', 'recloser', 'bus3030', 'bus3035', '']],
+    # not conflict, and a standby generator for a home behind them. Trimming covers the six overhead spans from bus3030 to
+    # bus3053, 1,260 ft, and the recloser sits on l_3030_3035. Both leave up_front_cost blank, so the default costs price them,
+    # $6,300 and $40,000. The generator at load_3056 has a price of its own, $9,000, and saves far less than it costs, so the
+    # run warns of it. The default run's search works with the $194,700 the three leave of its $250,000 Budget.
+    pd.DataFrame([[1, 'Trimming on the backbone of feeder 3', 'vegetation', 'bus3030', 'bus3053', ''], [2, 'Recloser on the backbone of feeder 3', 'recloser', 'bus3030', 'bus3035', ''],
+        [3, 'Standby generator for the home at load 3056', 'generator', 't_bus3056_l', '', 9000]],
         columns=list(model.CUSTOM_USER_UPGRADE_COLUMNS)).to_csv(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES), index=False)
     # The default costs, placeholders for the utility's own numbers, in cooperatives' prices where the research found them
     # (the Help page gives each row's sources), line work per foot, devices and remote control per device, a generator
@@ -2712,16 +2715,20 @@ def _testCandidates(feeder, tied, heavy, customers, outages, workDir):
         costs)[0]
     assert [(type(m).__name__, m.unitCost, m.costRow) for m in cableRemote.upgrades] == [('TieRemoteControl', 67000.0, 'switch_remote_control_pad_mounted')] and cableTie.padMounted('line.tie_2026_3001')
     assert model.partLine(cableTie, cableRemote, cableRemote.upgrades[0]) == 'Remote control at the pad-mounted switch at tie_2026_3001' and not tied.padMounted('line.tie_2026_3001')
-    # The bundled custom user upgrades file holds two rows in the six columns, trimming of the six overhead spans from bus3030 to
-    # bus3053 on the backbone of feeder 3 and a recloser on l_3030_3035, which share that span, a pair that does not conflict.
-    # At the bundled default prices they cost $6,300 and $40,000, with no warning. A file in any other columns stops with the
+    # The bundled custom user upgrades file holds three rows in the six columns, trimming of the six overhead spans from bus3030 to
+    # bus3053 on the backbone of feeder 3 and a recloser on l_3030_3035, which share that span, a pair that does not conflict, and
+    # a generator at load_3056. At the bundled default prices the first two cost $6,300 and $40,000, and the third has its own
+    # $9,000, split over its three parts by their default prices, with no warning. A file in any other columns stops with the
     # error that names them.
     quiet = []
     bundled = model.readCandidates(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES), feeder, model.parseCosts(bundledFile(model.DEFAULT_COSTS)), warnings=quiet)
     assert list(pd.read_csv(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES)).columns) == list(model.CUSTOM_USER_UPGRADE_COLUMNS) and quiet == [] and [(o.name, round(o.upfront(), 2), o.rule) for o in bundled] == [
-        ('custom user upgrade 1', 6300.0, 'Vegetation trimming from the custom user upgrades file.'), ('custom user upgrade 2', 40000.0, 'A recloser from the custom user upgrades file.')]
+        ('custom user upgrade 1', 6300.0, 'Vegetation trimming from the custom user upgrades file.'), ('custom user upgrade 2', 40000.0, 'A recloser from the custom user upgrades file.'),
+        ('custom user upgrade 3', 9000.0, 'A generator, with a transfer switch and a disconnect, from the custom user upgrades file.')]
     assert bundled[0].upgrades[0].components == [f'line.{s}' for s in ('l_3030_3035', 'l_3035_3036', 'l_3036_3037', 'l_3037_3038', 'l_3038_3039', 'l_3039_3053')] and bundled[0].upgrades[0].quantity() == 1260
     assert [(m.kind, m.component, m.costRow) for m in bundled[1].upgrades] == [('recloser', 'line.l_3030_3035', 'recloser_3_phase')]
+    assert [(m.kind, m.component, m.costRow, round(m.upfront(), 2)) for m in bundled[2].upgrades] == [('generator', 'load_3056', None, 8242.94), ('islanding_switch', 'load_3056', None, 587.65),
+        ('generator_disconnect', 'load_3056', None, 169.41)] and bundled[2].upgrades[0].kw == 4
     assert model.CUSTOM_USER_UPGRADE_COLUMNS == ('upgrade_id', 'description', 'upgrade', 'bus1', 'bus2', 'up_front_cost')
     _raises('Custom user upgrades file custom_user_upgrades_test.csv must have exactly the columns upgrade_id, description, upgrade, bus1, bus2, up_front_cost. Missing: up_front_cost. '
         'Not read by the model: component_name, length_ft', model.readCandidates, _written(workDir / 'custom_user_upgrades_test.csv', 'upgrade_id,description,upgrade,component_name,bus1,bus2,'
@@ -5412,7 +5419,7 @@ def _notes(loc):
 
 
 def _testDefaultModelUpgradeRuns():
-    ''' The first set of full model runs, the default model upgrades, alone or on top of the two rows of the bundled custom user
+    ''' The first set of full model runs, the default model upgrades, alone or on top of the three rows of the bundled custom user
 	upgrades file, the defaults with the 13-outage test record and the Custom User Upgrades file cleared (the bundled iowa240
 	circuit as it is, with no protective devices of its own, so every line fault clears at the breaker the model assumes at
 	its feeder's head), the defaults themselves on the four-outage default input_outages.csv with the bundled customers file and
@@ -6102,10 +6109,10 @@ def _testDefaultModelUpgradeRuns():
     # The defaults themselves with no Budget, the bundled customers file and the bundled custom user upgrades file among them.
     # new() writes the default input_outages.csv, the four-outage example (5 rows, outage 3 failing two spans and outage 4 a
     # lightning outage) over the calendar years 2024 and 2025, so the run warns that the record is shorter than 3 years, the
-    # custom user upgrades file's two rows, trimming on the backbone of feeder 3 from bus3030 to bus3053 and a recloser on
-    # l_3030_3035, which with no Budget go in first in the file's order, and the customers file's one row, which gives
-    # load_2029, a water well pumping station, a value of lost load of $600 a kWh. Its run checks tie restorations with power
-    # flow and proposes the 2 custom user upgrades and the search's 5 picks, with no swap, at these costs a year, indices,
+    # custom user upgrades file's three rows, trimming on the backbone of feeder 3 from bus3030 to bus3053, a recloser on
+    # l_3030_3035 and a generator at load_3056, which with no Budget go in first in the file's order, and the customers file's one
+    # row, which gives load_2029, a water well pumping station, a value of lost load of $600 a kWh. Its run checks tie
+    # restorations with power flow and proposes the 3 custom user upgrades and the search's 5 picks, with no swap, at these costs a year, indices,
     # up-front cost and B/C. Each outage clears at its feeder's assumed breaker. The fuse at l_2021_2022, on a lateral all
     # cable, always blows and blinks nobody, so it pays for outage 2 below it. A generator at load_2029 goes in second, since
     # the row prices load_2029's outages at about $60,800 a year, where its class's damage function priced them at about
@@ -6128,40 +6135,42 @@ def _testDefaultModelUpgradeRuns():
     working = lambda name: name in (model.RUNTIME_DIR, model.TIE_CHECK_DIR, 'circuit.dss', 'color.omd', 'geoJson_offline.html', 'protractor.png', 'protractor-colored.png', 'spinner.gif') or name.startswith(
         ('faultstudy_', 'second_study_', 'tiecheck_'))
     assert not Path(defaultLoc, model.RUNTIME_DIR).exists() and not any(working(name) for name in os.listdir(defaultLoc) + defaultData['fileNames'])
-    assert defaultData['settings']['budget'] is None and defaultData['settings']['candidates'] == 2
+    assert defaultData['settings']['budget'] is None and defaultData['settings']['candidates'] == 3
     assert len(defaultData['outages']) == 4 and defaultData['settings']['recordYears'] == 2 and any(line.startswith('Outages: input_outages.csv, 4 outages over 2 years of record (the calendar years 2024 to 2025,') for line in defaultMethods)
     existing, upgraded = defaultData['summary'][0], defaultData['summary'][1]
-    assert {key: (existing[key], upgraded[key]) for key in ('customer_cost', 'utility_cost', 'saifi', 'saidi')} == {'customer_cost': (298728.29, 31594.27), 'utility_cost': (3701.38, 3370.86), 'saifi': (0.6881, 0.1379), 'saidi': (215.9195, 26.7977)}
-    assert (upgraded['upfront_cost'], upgraded['annual_cost'], upgraded['benefit_cost_ratio']) == (374600.0, 37351.71, 7.152) and defaultData['upgradedSet']['count'] == 7
+    assert {key: (existing[key], upgraded[key]) for key in ('customer_cost', 'utility_cost', 'saifi', 'saidi')} == {'customer_cost': (298728.29, 31586.7), 'utility_cost': (3701.38, 3370.58), 'saifi': (0.6881, 0.136), 'saidi': (215.9195, 26.226)}
+    assert (upgraded['upfront_cost'], upgraded['annual_cost'], upgraded['benefit_cost_ratio']) == (383600.0, 38280.2, 6.979) and defaultData['upgradedSet']['count'] == 8
     assert [(s['added'], s['replaced']) for s in defaultData['greedySteps'] if s['replaced']] == [] and len(defaultData['greedySteps']) == 5
     assert [s['added'] for s in defaultData['greedySteps']][1] == 'Default model upgrade: generator at load_2029'
     defaultMix = 'Default model upgrade: switch at l_2032_2033 and tie bus2034 to bus3001 with remote control of the tie switch and the switch at l_2032_2033'
     # The Annual cost reduction by upgrade table runs by outage and on one outage in the order the upgrades went in, the
-    # two custom user upgrades in the file's order, the trim and the recloser at l_3030_3035, then the fuse, the generator at
-    # load_2029, the pair, the recloser at l_2003_2004 and the generator at load_2030.
+    # three custom user upgrades in the file's order, the trim, the recloser at l_3030_3035 and the generator at load_3056, then the
+    # fuse, the generator at load_2029, the pair, the recloser at l_2003_2004 and the generator at load_2030.
     defaultAvoided = defaultData['avoidedCostTable']['rows']
-    assert list(dict.fromkeys(r['option'] for r in defaultAvoided)) == ['custom user upgrade 1', 'custom user upgrade 2', 'Default model upgrade: fuse at l_2021_2022', 'Default model upgrade: generator at load_2029', defaultMix, 'Default model upgrade: recloser at l_2003_2004', 'Default model upgrade: generator at load_2030']
-    assert [(r['outage_id'], r['turn']) for r in defaultAvoided] == [('1', 1), ('1', 2), ('2', 1), ('3', 1), ('3', 2), ('3', 3), ('3', 4), ('4', 1), ('4', 2), ('4', 3), ('4', 4)]
-    assert defaultAvoided[5]['description'] == ('Third upgrade to reduce the cost of outage 3 by keeping more loads energized during the outage. It can only save on the cost that remains after '
+    assert list(dict.fromkeys(r['option'] for r in defaultAvoided)) == ['custom user upgrade 1', 'custom user upgrade 2', 'custom user upgrade 3', 'Default model upgrade: fuse at l_2021_2022', 'Default model upgrade: generator at load_2029', defaultMix, 'Default model upgrade: recloser at l_2003_2004', 'Default model upgrade: generator at load_2030']
+    assert [(r['outage_id'], r['turn']) for r in defaultAvoided] == [('1', 1), ('1', 2), ('1', 3), ('2', 1), ('3', 1), ('3', 2), ('3', 3), ('3', 4), ('4', 1), ('4', 2), ('4', 3), ('4', 4)]
+    assert defaultAvoided[6]['description'] == ('Third upgrade to reduce the cost of outage 3 by keeping more loads energized during the outage. It can only save on the cost that remains after '
         'applying the earlier upgrades.')
     # Every switch and remote control the circuit upgrades hold is priced, the new switch at l_2032_2033 and its remote
     # control in the pair's own rows (remoteControlCheck).
     assert [(m['option'], m['upgrade'], m['elements']) for m in defaultData['upgrades'] if m['upgrade'] in ('switch', 'automation', 'tie')] == [(defaultMix, 'switch', 'l_2032_2033'),
         (defaultMix, 'tie', 'bus2034 bus3001'), (defaultMix, 'automation', 'bus2034 bus3001'), (defaultMix, 'automation', 'l_2032_2033')]
     assert {e['results']['Existing circuit']['device'] for e in defaultData['outages']} == {'cb_201', 'cb_301'}
-    assert defaultData['settings']['loadsWithGenerators'] == ['load_2029', 'load_2030'] and defaultLogNotes['avoidedCosts'][0].startswith('The default model upgrades are always selected')
+    assert defaultData['settings']['loadsWithGenerators'] == ['load_2029', 'load_2030', 'load_3056'] and defaultLogNotes['avoidedCosts'][0].startswith('The default model upgrades are always selected')
     # The New backup generators section's table of the generator-supported loads, load_2029 with its description, the class
     # its phases give, no cost per interruption and its value of lost load of $600 a kWh in input_customers.csv, its generator's
     # $40,000 with the islanding switch and the disconnect, 10 kW, 25 hours of fuel at its average load in 19 gal, and 0
     # hours without power a year on the upgraded circuit, then load_2030 with no description and no costs of its own, its
-    # generator's $36,000, 6 kW and 25.3 hours of fuel in 11 gal, and 0 hours, and the Total row with the two generators'
-    # cost, size and fuel and the two loads' hours together, which round to 0.01 where each load's round to 0.
+    # generator's $36,000, 6 kW and 25.3 hours of fuel in 11 gal, and 0 hours, then load_3056 with the custom user upgrade's
+    # generator, $9,000, 4 kW and 26.2 hours of fuel in 8 gal, and 0 hours, and the Total row with the three generators' cost, size
+    # and fuel and the three loads' hours together, which round to 0.01 where each load's round to 0.
     generatorLoad, generatorTotal = defaultData['generatorLoads']['rows'], defaultData['generatorLoads']['total']
     assert generatorLoad == [{'load': 'load_2029', 'description': 'water well pumping station serving about 900 people', 'customer_class': 'other_business', 'cost_per_interruption': None,
         'value_of_lost_load': 600.0, 'generator_cost': 40000.0, 'generator_kw': 10.0, 'runtime_hours': 25.0, 'fuel_gal': 19.0, 'hours_upgraded': 0.0}, {'load': 'load_2030', 'description': '',
         'customer_class': 'other_business', 'cost_per_interruption': None, 'value_of_lost_load': None, 'generator_cost': 36000.0, 'generator_kw': 6.0, 'runtime_hours': 25.3, 'fuel_gal': 11.0,
-        'hours_upgraded': 0.0}], generatorLoad
-    assert generatorTotal == {'load': 'Total', 'generator_cost': 76000.0, 'generator_kw': 16.0, 'fuel_gal': 30.0, 'hours_upgraded': 0.01}, generatorTotal
+        'hours_upgraded': 0.0}, {'load': 'load_3056', 'description': '', 'customer_class': 'residential', 'cost_per_interruption': None, 'value_of_lost_load': None, 'generator_cost': 9000.0,
+        'generator_kw': 4.0, 'runtime_hours': 26.2, 'fuel_gal': 8.0, 'hours_upgraded': 0.0}], generatorLoad
+    assert generatorTotal == {'load': 'Total', 'generator_cost': 85000.0, 'generator_kw': 20.0, 'fuel_gal': 38.0, 'hours_upgraded': 0.01}, generatorTotal
     assert 'The custom user upgrades are always installed, whatever their benefit/cost.' in defaultLogNotes['avoidedCosts'] and model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[False]) in defaultLogNotes['avoidedCosts']
     # The protection rules size and set the proposed devices in the upgraded circuit, the fuse at l_2021_2022 a 50T, the
     # recloser at l_2003_2004 above it at 100 A on ext_inv to wait for it and the custom user upgrade's at l_3030_3035, with
@@ -6189,12 +6198,13 @@ def _testDefaultModelUpgradeRuns():
         for note in defaultLogNotes['avoidedCosts'])
     lastBest = defaultLog[defaultLog['verdict'] == 'best but below the floor'].iloc[0]
     assert (lastBest['option'], lastBest['replaced'], float(lastBest['marginal_benefit_cost_ratio'])) == ('Default model upgrade: generator at load_2005', '', 0.937)
-    # Outage 1, a tree costing $59,660 a year, the 135 loads of feeder 3 out, is credited to the two custom user upgrades, first
-    # to the trim, which saves a quarter of the whole outage, and then to the recloser at l_3030_3035.
+    # Outage 1, a tree costing $59,660 a year, the 135 loads of feeder 3 out, is credited to the three custom user upgrades, first
+    # to the trim, which saves a quarter of the whole outage, then to the recloser at l_3030_3035 and last to the generator at
+    # load_3056 with $7.57.
     trimRows = [r for r in defaultAvoided if r['option'] == 'custom user upgrade 1']
     credits = defaultFile.query('outage_id == "1"').set_index('option')['outage_cost_reduction_per_year']
-    assert [(r['outage_id'], round(100 * r['avoided'] / r['outage_cost'])) for r in trimRows] == [('1', 25)] and set(credits.index) == {'custom user upgrade 1', 'custom user upgrade 2'}
-    assert abs(credits['custom user upgrade 1'] - 0.25 * 59660.32) < 0.05
+    assert [(r['outage_id'], round(100 * r['avoided'] / r['outage_cost'])) for r in trimRows] == [('1', 25)] and set(credits.index) == {'custom user upgrade 1', 'custom user upgrade 2', 'custom user upgrade 3'}
+    assert abs(credits['custom user upgrade 1'] - 0.25 * 59660.32) < 0.05 and abs(credits['custom user upgrade 3'] - 7.57) < 0.05
     # With no tie in the circuit the first step scores a device or remote control only on the way from a failed component up
     # to the device that clears it, so it tries no recloser at cb_204 and none at the feeder heads, which hold the breakers the
     # model assumes, and remote control of cb_202 and cb_203 alone. It tries the trim of the backbone of the zone of cb_201
@@ -6209,15 +6219,17 @@ def _testDefaultModelUpgradeRuns():
     assert {o for o in firstDefault if o.startswith('Default model upgrade: automation at')} == {'Default model upgrade: automation at cb_202', 'Default model upgrade: automation at cb_203'} and not any(o.startswith('Default model upgrade: animal guard') for o in defaultLog['option'])
     assert {r['causes'] for r in defaultAvoided} == {'equipment', 'vegetation', 'lightning', 'wind, ice and heat'} and defaultData['causeWords'] == model.CAUSE_WORDS
     defaultWarnings = _logged(defaultLoc)['warning'].tolist()
-    assert len(defaultWarnings) == 5 and defaultWarnings[3].startswith('The outage record covers the calendar years 2024 to 2025, fewer than 3 years. Brown calls 3 years')
-    assert defaultWarnings[4].startswith('With the tie from bus2034 to bus3001 closed and cb_202 open, as in the restoration that moves the most load through the tie from the bus3001 '
+    assert len(defaultWarnings) == 6 and defaultWarnings[3].startswith('The outage record covers the calendar years 2024 to 2025, fewer than 3 years. Brown calls 3 years')
+    assert defaultWarnings[4] == ('Custom user upgrade 3 (Standby generator for the home at load 3056) saves $8 a year and costs $928 a year, under the Benefit/Cost Floor of 1. It is installed because it is '
+        'in the Custom User Upgrades file.')
+    assert defaultWarnings[5].startswith('With the tie from bus2034 to bus3001 closed and cb_202 open, as in the restoration that moves the most load through the tie from the bus3001 '
         'side, the breaker at cb_301 fails on its time margin over 1 device below it, as its phase element trips 115.16 s too soon after the fuse at l_2021_2022 at 100 A')
-    assert not any('custom user upgrade' in w for w in defaultWarnings) and defaultWarnings[1].startswith('The circuit\'s lines are a median 3.55 times as long as the straight map distance between their ends')
-    assert defaultData['loggedWarnings'] == 5 and 'warnings' not in defaultData and defaultWarnings[2].startswith('2 load(s) have an average kW of 0'), defaultWarnings
+    assert not any('custom user upgrade' in w.lower() for w in defaultWarnings if w != defaultWarnings[4]) and defaultWarnings[1].startswith('The circuit\'s lines are a median 3.55 times as long as the straight map distance between their ends')
+    assert defaultData['loggedWarnings'] == 6 and 'warnings' not in defaultData and defaultWarnings[2].startswith('2 load(s) have an average kW of 0'), defaultWarnings
     assert defaultData['avoidedCostTable']['none'] is None and not any(note.startswith('The None row lists') for note in defaultLogNotes['avoidedCosts'])
     # The tables under the equipment map. The Existing circuit table lists the 9 switches, the 3 breakers the model assumes and
     # the 143 cable spans in one row, and its note counts the 194 fuses the model assumes on service transformers. The Upgraded
-    # circuit table runs by outage, outage 1's custom trim and recloser, outage 2's fuse, then outage 3's generator, pair of a switch
+    # circuit table runs by outage, outage 1's custom trim, recloser and generator, outage 2's fuse, then outage 3's generator, pair of a switch
     # and a tie, recloser and second generator, each part by its type. In the Annual cost reduction by upgrade table the generator's Upgrade cell lists
     # its three parts and its fuel, and the bill of materials gives each part's up-front cost, lifespan, yearly up-front cost
     # and maintenance, the yearly up-front costs $3,763.98 together, and the fuel's annual cost.
@@ -6227,7 +6239,7 @@ def _testDefaultModelUpgradeRuns():
     assert 'There are 194 in this circuit.' in defaultLogNotes['equipmentExisting'][0] and len(defaultLogNotes['equipmentUpgraded']) == 1
     defaultUpgraded = defaultTables['upgraded']
     assert [r['option'] for r in defaultUpgraded] == list(dict.fromkeys(r['option'] for r in defaultAvoided))
-    generatorRow, pairRow = defaultUpgraded[3], defaultUpgraded[4]
+    generatorRow, pairRow = defaultUpgraded[4], defaultUpgraded[5]
     assert [(p['upgrade'], p['location']) for p in generatorRow['parts']] == [('Generator', 'load_2029'), ('Islanding switch', 'load_2029'), ('Generator disconnect', 'load_2029')]
     generatorAvoided = next(r for r in defaultAvoided if r['option'] == 'Default model upgrade: generator at load_2029')
     assert [p['line'] for p in generatorAvoided['parts']] == ['Generator at load_2029', 'Islanding switch', 'Generator disconnect'] and 'total' not in generatorAvoided
@@ -6249,9 +6261,12 @@ def _testDefaultModelUpgradeRuns():
     threeFile = defaultFile[defaultFile['outage_id'] == '3']
     assert set(threeFile['failed_components']) == {'l_2026_2027 l_2027_2032'} and set(threeFile['component_types']) == {'overhead_line'} and 'outage_components' not in defaultFile.columns
     # The pie's slice of the pair is its switch's $8,000, its tie's $127,300 and its two remote controls' $74,000 together, and
-    # the Generator slice the two generators' $40,000 and $36,000, each with its islanding switch and disconnect.
+    # the Generator slice the two generators' $40,000 and $36,000, each with its islanding switch and disconnect. The custom user
+    # upgrade's generator, whose $9,000 no row of the costs file gives, has a slice of its own.
     defaultPie = {s['upgrade']: s for s in defaultData['upfrontBreakdown']}
     assert defaultPie['Switch + Tie + Remote control at a switch']['upfront_cost'] == 8000.0 + 127300.0 + 74000.0 and defaultPie['Generator']['upfront_cost'] == 40000.0 + 36000.0
+    assert defaultPie['Generator (custom user upgrade 3)']['upfront_cost'] == 9000.0 and [(p['upgrade'], p['location']) for p in defaultUpgraded[2]['parts']] == [('Generator (custom user upgrade 3)', 'load_3056'),
+        ('Islanding switch', 'load_3056'), ('Generator disconnect', 'load_3056')]
     assert [(p['upgrade'], p['location']) for r in defaultUpgraded[:2] for p in r['parts']] == [('Vegetation trimming (custom user upgrade 1)', '6 spans, 1,260 ft'),
         ('Three-phase recloser (custom user upgrade 2)', 'l_3030_3035')] and [(z['location'], z['status']) for z in defaultData['zoneTables']['upgraded']][4:] == [('l_2003_2004', 'new'), ('l_2021_2022', 'new'), ('l_3030_3035', 'new')]
     assert [z['status'] for z in defaultData['zoneTables']['existing']] == ['existing'] * 4
@@ -6287,14 +6302,14 @@ def _testDefaultModelUpgradeRuns():
         ['wind, ice and heat', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'l_2027_2032', 'overhead_line']]
     # A click on outage 3's table finds both of its failed lines and the buses at their ends, each once.
     assert defaultOutages[2]['find'] == ['l_2026_2027', 'bus2026', 'bus2027', 'l_2027_2032', 'bus2032'], defaultOutages[2]['find']
-    # The equipment map's Existing circuit tab hides the new tie and the two generators' dots.
-    assert defaultData['maps']['equipment']['tabs'][0]['hide'] == ['tie_bus2034_bus3001', 'or_gen_load_2029', 'or_gen_load_2030']
-    # The defaults as the form gives them, capped at the $250,000 Budget, the default run a user sees. The two custom user
-    # upgrades go in first, the best benefit/cost first, the recloser at l_3030_3035 at 13.273 and then the trim at 1.733 on top
-    # of it, both fitting, so the methods log names their order and no warning names the Budget. The search then skips every
+    # The equipment map's Existing circuit tab hides the new tie and the three generators' dots.
+    assert defaultData['maps']['equipment']['tabs'][0]['hide'] == ['tie_bus2034_bus3001', 'or_gen_load_3056', 'or_gen_load_2029', 'or_gen_load_2030']
+    # The defaults as the form gives them, capped at the $250,000 Budget, the default run a user sees. The three custom user
+    # upgrades go in first, the best benefit/cost first, the recloser at l_3030_3035 at 13.273, then the trim at 1.733 on top of
+    # it and last the generator at load_3056 at 0.008, all fitting, so the methods log names their order and no warning names the Budget. The search then skips every
     # option that would take the up-front cost past the Budget and adds the fuse at l_2021_2022, the generator at load_2029, a
     # new switch at l_2032_2033 with a tie from bus2034 below it to bus3001, operated by a crew, and a sectionalizer at
-    # l_2019_2021, 6 upgrades for $239,600 in all, and it stops where the best option that still fits pays nothing.
+    # l_2019_2021, 7 upgrades for $248,600 in all, and it stops when none fits the $1,400 left.
     cappedLoc = prepared(' with the Budget')
     cappedData = run(cappedLoc, {'budget': '250000'}, keep=True, cleared=())
     cappedMethods = _methods(cappedLoc)
@@ -6311,27 +6326,27 @@ def _testDefaultModelUpgradeRuns():
     assert len(runtimeFiles) == 15 and sorted(os.listdir(cappedRuntime)) == sorted(runtimeFiles + [model.TIE_CHECK_DIR]) and not set(runtimeFiles) & set(os.listdir(cappedLoc))
     assert {'tiecheck_base.dss', 'tiecheck_base_voltages.csv', 'tiecheck_base_capacity.csv', 'tiecheck_0.dss'} <= set(os.listdir(cappedRuntime / model.TIE_CHECK_DIR)) and model.RUNTIME_DIR in cappedData['fileNames']
     cappedExisting, cappedUpgraded = cappedData['summary']
-    assert cappedData['settings']['budget'] == 250000 and (cappedExisting['customer_cost'], cappedUpgraded['customer_cost'], cappedUpgraded['upfront_cost'], cappedUpgraded['benefit_cost_ratio']) == (298728.29, 87948.87, 239600.0, 9.625)
+    assert cappedData['settings']['budget'] == 250000 and (cappedExisting['customer_cost'], cappedUpgraded['customer_cost'], cappedUpgraded['upfront_cost'], cappedUpgraded['benefit_cost_ratio']) == (298728.29, 87941.29, 248600.0, 9.234)
     # Its Annual cost reduction by upgrade table, row by row, with each row's first part, turn, credit and remaining cost,
     # and the four reasons' words where the trim makes outage 1 happen less often and the pair restores loads sooner.
     cappedTable = cappedData['avoidedCostTable']
     assert [(r['outage_id'], r['parts'][0]['line'], r['turn'], round(r['avoided']), None if r['remaining'] is None else round(r['remaining'])) for r in cappedTable['rows']] == [
         ('1', 'Three-phase recloser at l_3030_3035 (custom user upgrade 2)', 1, 46767, None), ('1', 'Vegetation trimming on spans from bus3030 to bus3053 (custom user upgrade 1)', 2, 3223, 12893),
-        ('2', 'Fuse at l_2021_2022', 1, 67202, None),
+        ('1', 'Generator at load_3056 (custom user upgrade 3)', 3, 8, 9670), ('2', 'Fuse at l_2021_2022', 1, 67202, None),
         ('3', 'Generator at load_2029', 1, 29769, None), ('3', 'Switch at l_2032_2033', 2, 32814, 68405), ('3', 'Sectionalizer at l_2019_2021', 3, 5299, 35590),
         ('4', 'Generator at load_2029', 1, 12140, None), ('4', 'Switch at l_2032_2033', 2, 13564, 61504)], [(r['outage_id'], r['avoided'], r['remaining']) for r in cappedTable['rows']]
-    # Its Total row counts the 6 upgrades and gives the upgraded circuit's customers' cost, and its bill of materials the
-    # up-front costs, $239,600, their yearly up-front costs, $20,491.29 summed by row with the generator's $3,454.78, and the
-    # maintenance and fuel, $1,407.40.
+    # Its Total row counts the 7 upgrades and gives the upgraded circuit's customers' cost, and its bill of materials the
+    # up-front costs, $248,600, their yearly up-front costs, $21,338.49 summed by row with the generators' $778.08 and $3,454.78,
+    # and the maintenance and fuel, $1,488.69.
     cappedBom = cappedData['upgrades']
-    assert (cappedTable['total']['upgrades'], cappedTable['total']['upgraded_cost'], cappedTable['total']['outage_id']) == (6, 87948.87, '4 outages')
+    assert (cappedTable['total']['upgrades'], cappedTable['total']['upgraded_cost'], cappedTable['total']['outage_id']) == (7, 87941.29, '4 outages')
     assert [round(sum(m[key] + (m['annual_cost'] if key == 'maintenance_cost_per_year' and m['upgrade'] == 'fuel' else 0) for m in cappedBom), 2) for key in ('upfront_cost',
-        'upfront_cost_per_year', 'maintenance_cost_per_year')] == [239600.0, 20491.29, 1407.4] and [m['upfront_cost_per_year'] for m in cappedBom if m['upgrade'] == 'generator'] == [3454.78]
-    assert 'by making the outage happen less often.' in cappedTable['rows'][1]['description'] and cappedTable['rows'][4]['description'] == ('Second upgrade to reduce the cost of outage 3 by restoring '
+        'upfront_cost_per_year', 'maintenance_cost_per_year')] == [248600.0, 21338.49, 1488.69] and [m['upfront_cost_per_year'] for m in cappedBom if m['upgrade'] == 'generator'] == [778.08, 3454.78]
+    assert 'by making the outage happen less often.' in cappedTable['rows'][1]['description'] and cappedTable['rows'][5]['description'] == ('Second upgrade to reduce the cost of outage 3 by restoring '
         'loads sooner during the outage. It can only save on the cost that remains after applying the earlier upgrades.')
     # The custom recloser at l_3030_3035, the first upgrade on outage 1, keeps the 117 loads above it energized.
     assert cappedTable['rows'][0]['description'] == 'First upgrade to reduce the cost of outage 1 by keeping more loads energized during the outage.', cappedTable['rows'][0]['description']
-    assert [s['upgrade'] for s in cappedData['upfrontBreakdown']] == ['Switch + Tie', 'Three-phase recloser', 'Generator', 'Sectionalizer', 'Vegetation trimming', 'Fuse']
+    assert [s['upgrade'] for s in cappedData['upfrontBreakdown']] == ['Switch + Tie', 'Three-phase recloser', 'Generator', 'Sectionalizer', 'Generator (custom user upgrade 3)', 'Vegetation trimming', 'Fuse']
     # The pie's slice Switch + Tie is the switch's $8,000 and the tie's $127,300.
     assert cappedData['upfrontBreakdown'][0]['upfront_cost'] == 8000.0 + 127300.0
     # Each outage's two yearly costs on both circuits of the default run are its times a year times its customers' and its
@@ -6340,13 +6355,13 @@ def _testDefaultModelUpgradeRuns():
     assert all(abs(r[f'{key}_per_year'] - r['weight'] * r[key]) <= half * (2 + r['weight'] + r[key]) for e in cappedData['outages'] for r in e['results'].values()
         for key in ('customer_cost', 'utility_cost'))
     # The New backup generators section's table has the generator at load_2029 on the default run too, $40,000, 10 kW, 25
-    # hours of fuel in 19 gal, and 0 hours without power a year on the upgraded circuit.
+    # hours of fuel in 19 gal, and 0 hours without power a year on the upgraded circuit, and the custom user upgrade's.
     assert [(r['load'], r['generator_cost'], r['generator_kw'], r['runtime_hours'], r['fuel_gal'], r['hours_upgraded']) for r in cappedData['generatorLoads']['rows']] == [
-        ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0)]
+        ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0), ('load_3056', 9000.0, 4.0, 26.2, 8.0, 0.0)]
     # The Outage timeline section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
     # November 2024 the equipment outage 2, March 2025 the wind, ice and heat outage 3 and November 2025 the lightning outage
-    # 4, each one segment. On the upgraded circuit outage 1, which the trim makes happen 75% as often, has its 5,322.9
-    # customer-minutes when it happens there times 0.75, 3,992.2, while the Outage log gives the 5,322.9 beside its 0.375
+    # 4, each one segment. On the upgraded circuit outage 1, which the trim makes happen 75% as often, has its 5,027.2
+    # customer-minutes when it happens there times 0.75, 3,770.4, while the Outage log gives the 5,027.2 beside its 0.375
     # times a year.
     cappedStats = cappedData['statistics']
     bars = {tab: [(month, cause, value) for cause, values in cappedStats[tab]['timeline'].items() for month, value in zip(cappedStats['months'], values) if value is not None]
@@ -6355,18 +6370,20 @@ def _testDefaultModelUpgradeRuns():
     assert [(month, cause) for month, cause, _ in bars['existing']] == [(month, cause) for month, cause, _ in bars['upgraded']] and len(cappedStats['months']) == 21
     cappedOne = next(e for e in cappedData['outages'] if e['outage_id'] == '1')['results']
     assert next(value for month, cause, value in bars['existing'] if cause == 'vegetation') == round(cappedOne['Existing circuit']['customer_minutes'], 1) == 39921.8
-    assert next(value for month, cause, value in bars['upgraded'] if cause == 'vegetation') == 3992.2 and (round(cappedOne['Upgraded circuit']['customer_minutes']), cappedOne['Upgraded circuit']['weight']) == (5323, 0.375)
+    assert next(value for month, cause, value in bars['upgraded'] if cause == 'vegetation') == 3770.4 and (round(cappedOne['Upgraded circuit']['customer_minutes']), cappedOne['Upgraded circuit']['weight']) == (5027, 0.375)
     cappedLog = pd.read_csv(pJoin(cappedLoc, model.GREEDY_LOG_FILE), keep_default_na=False)
     over = cappedLog[cappedLog['verdict'] == 'skipped: over budget']
     assert len(over) > 0 and (over['fits_budget'] == 'no').all() and all('against a budget of $250,000' in d for d in over['detail']) and all(s['portfolio_upfront_cost'] <= 250000 for s in cappedData['greedySteps'])
-    assert pd.to_numeric(cappedLog.loc[cappedLog['verdict'] == 'best but below the floor', 'marginal_benefit_cost_ratio']).tolist() == [0.0] and any('stays within $250,000' in line for line in cappedMethods)
+    lastStep = cappedLog[cappedLog['step'] == len(cappedData['greedySteps']) + 1]
+    assert set(lastStep['verdict']) <= {'skipped: over budget', 'skipped: already chosen', 'skipped: below floor alone', 'skipped: device conflict', 'skipped: unit rule', 'skipped: tie rule'}
+    assert (lastStep['verdict'] == 'skipped: over budget').any() and not (cappedLog['verdict'] == 'best but below the floor').any() and any('stays within $250,000' in line for line in cappedMethods)
     assert not any(w.startswith('The Budget of') for w in _logged(cappedLoc)['warning']) and [line for line in cappedMethods if line.startswith('With the Budget of')] == ['With the Budget of $250,000 '
-        'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2 and custom user upgrade 1. '
+        'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2, custom user upgrade 1 and custom user upgrade 3. '
         'Their rounds are the rows of step 0 of log_greedy_upgrades_search.csv, each trial with its benefit/cost and whether it went in, and each one that did not fit.']
     # The default run's methods log ends in the 44 lines of the notes on the page's charts and tables, each opening with the
     # name of its chart or table, in the page's order, the Annual cost reduction by upgrade table's among them saying
     # that the custom user upgrades went in the best benefit/cost first, and the restoration times map's last one on outage 1,
-    # which the trim makes happen less often. Its warnings log holds its 5 warnings in its one column, the count the page's
+    # which the trim makes happen less often. Its warnings log holds its 6 warnings in its one column, the count the page's
     # line at the top gives.
     cappedNotes = _notes(cappedLoc)
     assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 2, 7, 1, 1, 4, 3, 1, 1, 5, 1, 2, 4, 2] and cappedMethods[-44:] == model.noteLines(cappedNotes), cappedMethods[-44:]
@@ -6377,11 +6394,12 @@ def _testDefaultModelUpgradeRuns():
     assert cappedMethods[-34].startswith('Annual cost reduction by upgrade chart. The first bar is what outages cost customers a year on the existing circuit') and cappedMethods[-33].startswith(
         'Annual cost reduction by upgrade chart. The steps are sorted by size') and cappedMethods[-32].startswith('Annual cost reduction by upgrade table. ')
     assert cappedNotes['restorationMap'][-1] == 'On the upgraded circuit outage 1 happens 75% as often as before.' and cappedMethods[-2].startswith('Bill of materials table. Every upgrade row') and cappedMethods[-1].startswith('Bill of materials table. The column "Up-front cost at 7%')
-    assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 5 and 'warnings' not in cappedData and 'notes' not in cappedData
+    assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 6 and _underFloorNumbers(cappedLoc) == [('custom user upgrade 3', 'Standby generator for the home at load 3056', 'saves', 8, 928)] and 'warnings' not in cappedData and 'notes' not in cappedData
     # The restoration times map of the default run. Outage 1 keeps 135 loads out 296 min until the repair on the existing
-    # circuit, and on the upgraded circuit the recloser at l_3030_3035 keeps all but 18 on, which wait for the repair, while
-    # the trim makes the outage happen 75% as often, so they read 222 min (3.7 h). Its total customer outage time is its
-    # 39,921.75 customer-minutes, 665.4 h, on the Existing circuit tab and 5,322.9 x 0.75 on the Upgraded circuit tab, 66.5 h,
+    # circuit, and on the upgraded circuit the recloser at l_3030_3035 keeps all but 18 on, 17 of which wait for the repair
+    # while the generator at load_3056 carries its load, and the trim makes the outage happen 75% as often, so the 17 read 222 min
+    # (3.7 h). Its total customer outage time is its
+    # 39,921.75 customer-minutes, 665.4 h, on the Existing circuit tab and 5,027.2 x 0.75 on the Upgraded circuit tab, 62.8 h,
     # each the legend's title after "Customer outage time: ", the second with (weighted). Outages 2 to 4 happen as often as before and
     # go one way on the upgraded circuit, so their totals there read (actual), outage 2's 25.3 h under the fuse at l_2021_2022
     # credited on it.
@@ -6390,23 +6408,24 @@ def _testDefaultModelUpgradeRuns():
     column = 'Outage 1 (time out)'
     baseMap, upgradedMap = (pd.read_csv(Path(cappedLoc, name), index_col='name', dtype=str, keep_default_na=False)[column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
     assert baseMap[baseMap.index.str.startswith('load_') & (baseMap != '')].value_counts().to_dict() == {'Out 4.9 h, until repair': 135}
-    assert upgradedMap[upgradedMap.index.str.startswith('load_') & (upgradedMap != '')].value_counts().to_dict() == {'Out 3.7 h, until repair': 18}
+    assert upgradedMap[upgradedMap.index.str.startswith('load_') & (upgradedMap != '')].value_counts().to_dict() == {'Out 3.7 h, until repair': 17, 'Fed 3.7 h by generator, until repair': 1}
     # The generator at load_2029 carries it through outage 3 until the repair and through outage 4 until a crew switches it
     # back on.
     cappedUpgraded = pd.read_csv(Path(cappedLoc, model.RESTORATION_UPGRADED_FILE), index_col='name', dtype=str, keep_default_na=False)
     assert (cappedUpgraded.at['load_2029', 'Outage 3 (time out)'], cappedUpgraded.at['load_2029', 'Outage 4 (time out)']) == ('Fed 10.5 h by generator, until repair',
         'Fed 120 min by generator, until switched on')
-    assert cappedOutages[0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)'] and cappedRows['1']['Existing circuit']['customer_minutes'] == 39921.75
+    assert cappedOutages[0]['totals'] == ['665.4 h (actual)', '62.8 h (weighted)'] and cappedRows['1']['Existing circuit']['customer_minutes'] == 39921.75
     assert all(o['totals'] == [f'{model.hoursWords(cappedRows[o["id"]]["Existing circuit"]["customer_minutes"])} (actual)', f'{model.hoursWords(cappedRows[o["id"]]["Upgraded circuit"]["customer_minutes"] * cappedRows[o["id"]]["Upgraded circuit"]["weight"] / cappedRows[o["id"]]["Existing circuit"]["weight"])} ({"weighted" if o["id"] == "1" else "actual"})']
         for o in cappedOutages)
     assert cappedOutages[1]['totals'] == ['240.6 h (actual)', '25.3 h (actual)'] and cappedOutages[1]['upgrades'] == ['Fuse at l_2021_2022'] and cappedRows['2']['Upgraded circuit']['weight'] == cappedRows['2']['Existing circuit']['weight']
-    assert (cappedOutages[0]['existingCalculation'], cappedOutages[0]['calculation']) == (['135 customers x 4.93 h = 665.4 h'], ['18 customers x 4.93 h = 88.7 h', 'x 75% as often as on the existing circuit = 66.5 h'])
+    assert (cappedOutages[0]['existingCalculation'], cappedOutages[0]['calculation']) == (['135 customers x 4.93 h = 665.4 h'], ['17 customers x 4.93 h = 83.8 h', 'x 75% as often as on the existing circuit = 62.8 h'])
     cappedColoring = json.loads(Path(cappedRuntime, 'color.omd').read_text())['attachments']['coloringFiles']
-    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Customer outage time: 665.4\u00a0h (actual)', 'Customer outage time: 66.5\u00a0h (weighted)']
-    # The Upgrades lines. Outage 1's are the two custom user upgrades, the recloser and the trim, whose place is its 6 spans,
-    # each type with its custom user upgrade's name, and outage 3's the generator's three parts, the switch and tie and the
+    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Customer outage time: 665.4\u00a0h (actual)', 'Customer outage time: 62.8\u00a0h (weighted)']
+    # The Upgrades lines. Outage 1's are the three custom user upgrades, the recloser, the trim, whose place is its 6 spans, and the
+    # generator's three parts, each type with its custom user upgrade's name, and outage 3's the generator's three parts, the switch and tie and the
     # sectionalizer, each part's type and place as the equipment map's table has them.
-    assert cappedOutages[0]['upgrades'] == ['Three-phase recloser (custom user upgrade 2) at l_3030_3035', 'Vegetation trimming (custom user upgrade 1) at 6 spans, 1,260 ft'], cappedOutages[0]['upgrades']
+    assert cappedOutages[0]['upgrades'] == ['Three-phase recloser (custom user upgrade 2) at l_3030_3035', 'Vegetation trimming (custom user upgrade 1) at 6 spans, 1,260 ft',
+        'Generator (custom user upgrade 3) at load_3056', 'Islanding switch at load_3056', 'Generator disconnect at load_3056'], cappedOutages[0]['upgrades']
     assert cappedOutages[2]['upgrades'] == ['Generator at load_2029', 'Islanding switch at load_2029', 'Generator disconnect at load_2029', 'Switch at l_2032_2033', 'Tie at bus2034 to bus3001',
         'Sectionalizer at l_2019_2021'], cappedOutages[2]['upgrades']
     # The trim sits on outage 1's span and is credited on it, so on the Upgraded circuit tab the span is red and the trim's
@@ -6546,9 +6565,9 @@ def _testDefaultModelUpgradeRuns():
     # 75 A, is 1.8 times the 41.6 A feeder 3 carries at the peak 5 years out. A cold restoration through a tie from feeder 2
     # to bus3001 or bus3076 would put up to 65.7 A on the relay, the section below cb_203 counted twice, more than the 60 A
     # that are 80% of its pickup, so the relay refuses each one the search tries. The pair of the switch at l_2032_2033 and
-    # the tie from bus2034 to bus3001 then scores 0 at the first step, the search buys no tie and the run proposes the two
+    # the tie from bus2034 to bus3001 then scores 0 at the first step, the search buys no tie and the run proposes the three
     # custom user upgrades and five picks of its own, the fuse at l_2021_2022, a recloser at l_2003_2004 and generators at
-    # load_2029, load_2052 and load_2043, for $237,300, and one warning names the relay, the 10 ties whose restorations it
+    # load_2029, load_2052 and load_2043, for $246,300, and one warning names the relay, the 10 ties whose restorations it
     # refused, the tie from bus2034 to bus3001 among them, and its worst refusal, so the user learns that a setting of the file
     # cost the ties. The pairs whose
     # switch is pad-mounted gear on cable, at l_2053_2057, l_2057_2058 and l_2057_2059, are over the Budget at the switch's
@@ -6565,7 +6584,7 @@ def _testDefaultModelUpgradeRuns():
     relayData = run(relayLoc, {'budget': '250000'}, cleared=())
     relayLog = pd.read_csv(pJoin(relayLoc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
     relayPair = relayLog[(relayLog['step'] == '1') & (relayLog['option'] == 'Default model upgrade: switch at l_2032_2033 and tie bus2034 to bus3001')]
-    assert (relayData['summary'][1]['upfront_cost'], relayData['summary'][1]['customer_cost'], len({row['option'] for row in relayData['upgrades']})) == (237300.0, 101818.65, 7)
+    assert (relayData['summary'][1]['upfront_cost'], relayData['summary'][1]['customer_cost'], len({row['option'] for row in relayData['upgrades']})) == (246300.0, 101811.08, 8)
     assert relayPair[['marginal_benefit_cost_ratio', 'detail']].values.tolist() == [['0.0', '']] and not any('tie' in row['option'] for row in relayData['upgrades'])
     refusing = [w for w in _logged(relayLoc)['warning'] if 'refused restorations' in w]
     assert refusing == ['The breaker at cb_301, one of the circuit\'s own, refused restorations through 10 ties the run tried (tie_bus2017_bus3001, tie_bus2019_bus3001, '

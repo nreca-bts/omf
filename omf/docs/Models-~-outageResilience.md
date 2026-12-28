@@ -33,7 +33,7 @@ Start a new **outageResilience** study to compare feeder upgrades. Saved **newRe
 
 ## Walkthrough
 
-The defaults are loaded and ready to run, on the bundled iowa240 circuit with a small outage record, one customer row, two custom user upgrades and a $250,000 Budget. To study a feeder of your own, change these inputs first.
+The defaults are loaded and ready to run, on the bundled iowa240 circuit with a small outage record, one customer row, three custom user upgrades and a $250,000 Budget. To study a feeder of your own, change these inputs first.
 
 - [Circuit](#circuit) holds the feeder.
 - [Outages File](#outages-file) or [Failure Rates File](#failure-rates-file) says what fails, as [Outages Data Selection](#outages-data-selection) chooses.
@@ -182,7 +182,7 @@ The damage function's 5-minute price stands for the interruption and the rest fo
 
 #### Custom User Upgrades
 
-The file lists what the utility wants built, which the model installs exactly as the rows ask whatever its benefit/cost. A custom user upgrade whose benefit/cost as it goes in is under the Benefit/Cost Floor gets a warning with what it saves and costs a year. The default is `input_customUserUpgrades.csv`, a $6,300 trim of the six spans from bus3030 to bus3053 and a $40,000 recloser on l_3030_3035, on iowa240's feeder 3.
+The file lists what the utility wants built, which the model installs exactly as the rows ask whatever its benefit/cost. A custom user upgrade whose benefit/cost as it goes in is under the Benefit/Cost Floor gets a warning with what it saves and costs a year. The default is `input_customUserUpgrades.csv`, a $6,300 trim of the six spans from bus3030 to bus3053, a $40,000 recloser on l_3030_3035 and a $9,000 standby generator for the home at load_3056, on iowa240's feeder 3. The generator does not pay, saving $8 a year for $928, so the default run has the warning on it.
 
 | column | meaning |
 | --- | --- |
@@ -395,7 +395,7 @@ With Off an island carries every load of it. With On it carries its critical loa
 
 ## Model Results
 
-The default run proposes six upgrades for $239,600, and the customers' cost of outages falls from $298,728 to $87,949 a year, SAIDI from 215.9 to 43.9 minutes and SAIFI from 0.688 to 0.233. The results compare the circuit upgrades with the existing circuit, the circuit as it is. A line opens them, "**outageResilience:** 5 warnings, in outageResilience_log_warnings.csv. Its workflow is in outageResilience_log_workflow.csv.", with a link on each file. The workflow is how the results were computed. A run without a warning has no warnings file, and its line reads "no warnings". The page shows no notes and no warnings, which are rows of those logs. The three maps have an Existing circuit tab and an Upgraded circuit tab, the tables under them switch with the tabs, and a click on a row finds its elements on the map. Each map's layer list also has a Result overlay dropdown with the views of all three maps on both tabs, as "New equipment" or "Upgraded circuit, Outage ID 1". A pick of one of the map's own views switches the card's tab, dropdowns and table with the map, a pick of another map's view changes this map alone, and Off gives the circuit its plain colors and leaves the card as it is.
+The default run proposes seven upgrades for $248,600, and the customers' cost of outages falls from $298,728 to $87,941 a year, SAIDI from 215.9 to 43.3 minutes and SAIFI from 0.688 to 0.231. The results compare the circuit upgrades with the existing circuit, the circuit as it is. A line opens them, "**outageResilience:** 6 warnings, in outageResilience_log_warnings.csv. Its workflow is in outageResilience_log_workflow.csv.", with a link on each file. The workflow is how the results were computed. A run without a warning has no warnings file, and its line reads "no warnings". The page shows no notes and no warnings, which are rows of those logs. The three maps have an Existing circuit tab and an Upgraded circuit tab, the tables under them switch with the tabs, and a click on a row finds its elements on the map. Each map's layer list also has a Result overlay dropdown with the views of all three maps on both tabs, as "New equipment" or "Upgraded circuit, Outage ID 1". A pick of one of the map's own views switches the card's tab, dropdowns and table with the map, a pick of another map's view changes this map alone, and Off gives the circuit its plain colors and leaves the card as it is.
 
 ### NPV over 20 years
 
@@ -407,7 +407,7 @@ The chart gives the customers' sustained and momentary interruption costs and th
 
 ### Annual cost reduction by upgrade
 
-A headline gives the total, as "$210,779 saved for customers every year by 6 upgrades, 71% of today's outage costs". The chart under it starts with what outages cost customers a year on the Existing circuit and ends with what they still cost on the Upgraded circuit. Between the two each upgrade has one step, its savings on all its outages added up, the largest first. The step's hover box lists the outages, or with failure rates gives their count. With many upgrades the ten that change the cost the most have a step each and one more step, as "13 more upgrades", holds the rest. An upgrade that saves nothing has no step, and one that raises the cost has a step the other way. The steps are sorted by size, not in the order the upgrades went in, which is the order the savings are credited in. Without upgrades there is no headline and no chart.
+A headline gives the total, as "$210,787 saved for customers every year by 7 upgrades, 71% of today's outage costs". The chart under it starts with what outages cost customers a year on the Existing circuit and ends with what they still cost on the Upgraded circuit. Between the two each upgrade has one step, its savings on all its outages added up, the largest first. The step's hover box lists the outages, or with failure rates gives their count. With many upgrades the ten that change the cost the most have a step each and one more step, as "13 more upgrades", holds the rest. An upgrade that saves nothing has no step, and one that raises the cost has a step the other way. The steps are sorted by size, not in the order the upgrades went in, which is the order the savings are credited in. Without upgrades there is no headline and no chart.
 
 The table gives what each upgrade saves on each outage, or with failure rates on all its outages together. Savings are credited in pick order, the custom user upgrades first and then the search's picks, each with what it saves on top of the ones before it, so they add up to the Total row. The avoided cell reads "$46,402 of $59,196 (78%)" for the first upgrade on an outage and "$3,198 of the remaining $12,793 (25%) or $3,198 of the whole $59,196 (5%)" for a later one. The description says how the upgrade lowers the cost, "by preventing the outage", "by making the outage happen less often", "by keeping more loads energized during the outage" or "by restoring loads sooner during the outage". A None row lists the outages no upgrade changes.
 
@@ -425,7 +425,7 @@ For one outage a table under the dropdowns gives its cause, start, end, duration
 - On the Upgraded circuit tab a time of zero is "(actual)".
 - Any other time there is "(weighted)" when the upgrades make the outage happen less often, or when the outage can go more than one way there with a customer's interruption differing between the ways, and "(actual)" otherwise.
 
-So outage 1 of the default run reads "665.4 h (actual)" and "66.5 h (weighted)", since the trim makes it happen 75% as often. The column Customer outage time calculation says how the time comes about, as "135 customers x 4.93 h = 665.4 h" on the Existing circuit tab and "18 customers x 4.93 h = 88.7 h" and "x 75% as often as on the existing circuit = 66.5 h" on the Upgraded circuit tab, whose table ends with the upgrades credited on the outage.
+So outage 1 of the default run reads "665.4 h (actual)" and "62.8 h (weighted)", since the trim makes it happen 75% as often. The column Customer outage time calculation says how the time comes about, as "135 customers x 4.93 h = 665.4 h" on the Existing circuit tab and "17 customers x 4.93 h = 83.8 h" and "x 75% as often as on the existing circuit = 62.8 h" on the Upgraded circuit tab, whose table ends with the upgrades credited on the outage.
 
 The column Outage time explanation says in sentences why the outage went as it did on the tab's circuit. It names the device that cleared the fault and why that one, how many loads lost power, and how they came back, with the repair or sooner by switching. On the Upgraded circuit tab it goes on with what each upgrade did in the outage. An island or a generator that did nothing for a load the outage interrupts has its reason there, which is one of these.
 
@@ -471,11 +471,11 @@ The metrics of every year are together in `existing_vs_upgraded_indices_by_year.
 
 ### Outage timeline
 
-The chart gives a record's customer outage time by month. Each month with an outage has two bars, the existing circuit's at the left and the upgraded circuit's at the right in lighter colors, each stacked by cause, and the legend lists the causes of each circuit, as "Existing circuit, vegetation". A cause's bar on the upgraded circuit counts how often each outage still happens there, so outage 1 of the default run stands at 665.4 h and 66.5 h in March 2024. The tables Outages by cause and Outages by failed component type give both circuits side by side under each measure. Outages from failure rates have no dates, so the section then has the two tables alone. A run that proposes nothing shows the existing circuit alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, with a capital first letter in its tables and in the timeline's hover box, and the results files keep the files' words.
+The chart gives a record's customer outage time by month. Each month with an outage has two bars, the existing circuit's at the left and the upgraded circuit's at the right in lighter colors, each stacked by cause, and the legend lists the causes of each circuit, as "Existing circuit, vegetation". A cause's bar on the upgraded circuit counts how often each outage still happens there, so outage 1 of the default run stands at 665.4 h and 62.8 h in March 2024. The tables Outages by cause and Outages by failed component type give both circuits side by side under each measure. Outages from failure rates have no dates, so the section then has the two tables alone. A run that proposes nothing shows the existing circuit alone. The cause `unknown` of a file reads "unknown outage cause" and `wind_ice_heat` "wind, ice and heat" wherever the page shows a cause, with a capital first letter in its tables and in the timeline's hover box, and the results files keep the files' words.
 
 ### Outage log
 
-The log has two tabs of its own and a row for each outage that happens on the tab's circuit. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and a customer outage time of 665.4 h on the Existing circuit tab and 0.375 and 88.7 h on the Upgraded circuit tab.
+The log has two tabs of its own and a row for each outage that happens on the tab's circuit. Times / yr counts line work and animal guards, so outage 1 of the default run reads 0.5 times a year and a customer outage time of 665.4 h on the Existing circuit tab and 0.375 and 83.8 h on the Upgraded circuit tab.
 
 Outage time explanation is the column of the table under the restoration times map (above), here for every outage, those of failure rates too.
 
@@ -483,7 +483,7 @@ The log ends with the names of the loads. Loads out lists the loads the outage i
 
 ### New backup generators
 
-The table Generator-supported loads gives each load with a proposed generator, its own costs, the generator's cost, kW, runtime on a full tank and fuel, and the load's time without power a year. The default run gives load_2029 a $40,000 generator of 10 kW with 25 hours of fuel. Without a generator the section reads "No generator is proposed, so no load has a generator."
+The table Generator-supported loads gives each load with a proposed generator, its own costs, the generator's cost, kW, runtime on a full tank and fuel, and the load's time without power a year. The default run gives load_2029 a $40,000 generator of 10 kW with 25 hours of fuel, and load_3056 has the custom user upgrade's of $9,000 and 4 kW with 26 hours. Without a generator the section reads "No generator is proposed, so no load has a generator."
 
 ### Protection zones
 
@@ -491,7 +491,7 @@ The map colors each protection zone, the Upgraded circuit tab keeping the existi
 
 ### Bill of materials
 
-A pie splits the up-front costs by type, a part's type being the row of `input_defaultCosts.csv` that prices it, as "Switch + Tie" for two parts. The table under it gives each part's quantity, costs, lifespan, maintenance and annual cost, with each new device's size and settings in its Notes, and a generator's fuel a year in a row of its own. The Total row adds up the costs, $239,600 up front for the default run.
+A pie splits the up-front costs by type, a part's type being the row of `input_defaultCosts.csv` that prices it, as "Switch + Tie" for two parts. A custom user upgrade with a price of its own has a slice of its own, as "Generator (custom user upgrade 3)". The table under it gives each part's quantity, costs, lifespan, maintenance and annual cost, with each new device's size and settings in its Notes, and a generator's fuel a year in a row of its own. The Total row adds up the costs, $248,600 up front for the default run.
 
 ### Raw Input and Output Files
 
