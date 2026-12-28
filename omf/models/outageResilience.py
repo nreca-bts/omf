@@ -12156,6 +12156,31 @@ def buildCosts(p, customers, feeder):
 	utility = UtilityCost(feeder, p['utilityMarginPerKwh'], p['crewCostPerHour'], materials, p['momentaryMinutes'], manualMinutes=p['manualSwitchingMinutes'])
 	return Costs(CustomerCost(customers, feeder, damage), utility, OutageCredit(customers, p['outageCreditPerCustomer'], p['outageCreditHours']), p['fuelPricePerGallon'])
 
+def islandMethods(p, islands, names):
+	''' The methods log's lines on a run's islands (readIslands) and on what they do, a line for the list of them and one for each
+	rule, each opening with the word for islands and what the line is about, in the run's names (Names). '''
+	island, anIsland, record = names.island, names.anIsland, p['outageSource'] == 'outages'
+	takeover = f'{GENERATOR_TAKEOVER_MINUTES * 60:g} seconds'
+	lines = {
+		'': f'{len(islands)} from {p["islandsDataFileName"]}, installed before every other upgrade at no cost, since this model neither designs nor prices them. '
+			+ '; '.join(_capital(option.description) for option in islands) + '.',
+		'load shedding': f'Island Load Shedding is On, so {anIsland} carries its critical loads alone and its other loads stay out as they would without it.' if p['islandLoadShedding'] == 'on' else
+			f'Island Load Shedding is Off, so {anIsland} carries every load of it.',
+		'loads outside them': f'a load outside every {island} gets nothing from one, so it is out exactly as on the circuit without the {names.islands}.',
+		'when they act': f'{anIsland} acts only for its loads an outage interrupts for longer than the Momentary Threshold.',
+		'takeover and hours': f'the loads {anIsland} acts for are out for {takeover}, {"a momentary" if GENERATOR_TAKEOVER_MINUTES <= p["momentaryMinutes"] else "a sustained"} interruption, as with a '
+			f'generator, and then the {island} carries them from the outage\'s start for the hours {p["islandHoursDataFileName"]} gives for the hour the outage starts in (February 29 as February 28), or '
+			+ ('' if record else f'over {SURVIVAL_STARTS} start hours spread over the year since these outages have no start time, or ') + 'until power returns.',
+		'no failures of their own': f'{anIsland} never fails to start or while running.',
+		'failures inside them': f'an outage with a failed component inside {anIsland}, a line or transformer on the load side of its boundary, gets no cover from it, so the {island}\'s loads stay out in '
+			'that outage as they would without it, critical ones too. The boundary is not inside.',
+		'outages that share hours': f'outages outside {anIsland} that overlap or touch and interrupt loads it carries share the hours of the first one, and any gap between them starts new hours.'}
+	if record:
+		lines['a failure inside during cover'] = (f'while an overlapping outage inside the {island} keeps its loads out, the hours run on. The {island} carries them again {takeover} after that outage '
+			'ends if hours are left, and otherwise their interruption goes on.')
+	lines['protection and switching'] = f'the {names.islands} change no protection and no switching and are not in {UPGRADED_CIRCUIT_FILE}.'
+	return [f'{_capital(names.islands)}{", " if about else ""}{about}: {line}' for about, line in lines.items()]
+
 # The run-time estimate grows with the outages and the loads. Its seconds are RUNTIME_SCALE x
 # outages^RUNTIME_OUTAGE_POWER x loads^RUNTIME_LOAD_POWER, the scale fitted so that three runs on one processor core
 # take on average 0.8 of their estimates (a least-squares fit of the log ratios). On iowa240 (194 loads) with no Budget,
@@ -12329,21 +12354,7 @@ def work(modelDir, inputDict):
 		f'islanding (transfer) switch and disconnect. At the start of every sustained outage it rides through, the load is out for {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds while '
 		'it starts and takes over (NFPA 110 Type 10), a momentary interruption; it then runs until power returns or its fuel runs out.')
 	if islands:
-		methods.append(f'{_capital(names.islands)}: {len(islands)} from {p["islandsDataFileName"]}, installed before every other upgrade at no cost, since this model neither designs nor prices them. '
-			+ '; '.join(_capital(option.description) for option in islands) + '. '
-			+ (f'Island Load Shedding is On, so {names.anIsland} carries its critical loads alone and its other loads stay out as they would without it. ' if shedding else
-			f'Island Load Shedding is Off, so {names.anIsland} carries every load of it. ')
-			+ f'{_capital(names.anIsland)} acts only for its loads an outage interrupts for longer than the Momentary Threshold. They are out for {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds, '
-			f'{"a momentary" if GENERATOR_TAKEOVER_MINUTES <= p["momentaryMinutes"] else "a sustained"} interruption, as with a generator, and '
-			f'then the {names.island} carries them from the outage\'s start for the hours {p["islandHoursDataFileName"]} gives for the hour the outage starts in (February 29 as February 28), or '
-			+ ('' if p['outageSource'] == 'outages' else f'over {SURVIVAL_STARTS} start hours spread over the year since these outages have no start time, or ')
-			+ f'until power returns. It never fails to start or while running. An outage with a failed component inside the {names.island}, a line or transformer on the load side of its boundary, gets no '
-			f'cover, and its boundary is not inside. Outages outside the {names.island} that overlap or touch and interrupt loads it carries share the hours of the first one, and any gap between them starts '
-			'new hours. '
-			+ (f'While an overlapping outage inside the {names.island} keeps its loads out, the hours run on. The {names.island} carries them again {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds after that '
-			'outage ends if hours are left, and otherwise their interruption goes on. '
-			if p['outageSource'] == 'outages' else '')
-			+ f'The {names.islands} change no protection and no switching and are not in {UPGRADED_CIRCUIT_FILE}.')
+		methods += islandMethods(p, islands, names)
 	if critical:
 		methods.append(f'Critical loads: {len(critical)} from {p["criticalLoadsDataFileName"]}. They say which loads {names.anIsland} that sheds load carries and split the reliability metrics by load group, and they change no price.')
 	methods.append(f'Who loses power: {"protection zones" if p["extentMethod"] == "zones" else "downstream only"}, ' +

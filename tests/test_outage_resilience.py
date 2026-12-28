@@ -7255,6 +7255,9 @@ def _testIslands(workDir):
     rows = [[1 if k // 365 % 2 else 10] * 2 for k in range(8760)]
     rates = run([('1', main, None, 120)], hours='MG,Deep\n' + ''.join(f'{a},{b}\n' for a, b in rows))
     crit = rates.interruptions[rates.interruptions['load'] == 'load_crit']
+    alone = _islandEvaluator([('1', main, None, 120)], workDir)[0]
+    outside = [result.interruptions[result.interruptions['load'] == 'load_out'].reset_index(drop=True) for result in (rates, alone.details(alone.existingResult()))]
+    assert outside[0].groupby('minutes')['outages_per_year'].sum().to_dict() == outside[1].groupby('minutes')['outages_per_year'].sum().to_dict() == {120.0: 0.5}
     assert abs(crit.loc[crit['minutes'] > 1, 'outages_per_year'].sum() - 0.25) < 1e-12 and set(crit['minutes'].round(2)) == {0.17, 60.0} and not any(o.stretches for o in rates.groups)
 
 
@@ -7606,7 +7609,21 @@ def _testIslandRuns():
     # The islands' loads, the run's logs and the map's words.
     assert len(data['islandLoads']) == 101 and {r['load_name'] for r in data['islandLoads'] if r['carried'] == 'yes'} == set(critical) and len(pd.read_csv(Path(loc, model.ISLAND_LOADS_FILE))) == 101
     methods, restoration = _methods(loc), Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
-    assert any(line.startswith('Islands: 2 from input_islands.csv, installed before every other upgrade at no cost') for line in methods) and 'the circuit upgrades are the islands alone.' in ' '.join(methods)
+    assert 'the circuit upgrades are the islands alone.' in ' '.join(methods)
+    # The workflow log's lines on the islands stand together, the list of them first and then one for each rule.
+    abouts = ['Islands', *('Islands, ' + about for about in ('load shedding', 'loads outside them', 'when they act', 'takeover and hours', 'no failures of their own', 'failures inside them',
+        'outages that share hours', 'a failure inside during cover', 'protection and switching'))]
+    lines = [k for k, line in enumerate(methods) if line.startswith('Islands')]
+    assert [methods[k].split(': ')[0] for k in lines] == abouts and lines == list(range(lines[0], lines[0] + 10)), [methods[k] for k in lines]
+    assert methods[lines[0]].startswith('Islands: 2 from input_islands.csv, installed before every other upgrade at no cost, since this model neither designs nor prices them. Island south behind cb_203, which carries ')
+    # No line on a rule is long, so that a reader finds it.
+    assert all(len(methods[k]) < 360 for k in lines[1:]) and 'Islands, loads outside them: a load outside every island gets nothing from one, so it is out exactly as on the circuit without the islands.' in methods
+    # With the islands alone every load they do not carry, outside them or shed, has the same interruptions on both circuits.
+    stretches = pd.read_csv(Path(loc, model.RECORD_INTERRUPTIONS_FILE), dtype={'outage_id': str})
+    kept = stretches[~stretches['load_name'].isin(critical)]
+    before, after = (kept[kept['circuit'] == name].drop(columns='circuit').reset_index(drop=True) for name in data['portfolioNames'])
+    inside = {row['load_name'] for row in data['islandLoads']}
+    assert before.equals(after) and len(set(before['load_name']) - inside) == 194 - 101 and set(before['load_name']) & inside
     assert 'by island, until repair' in restoration and 'by generator' not in restoration and not any('custom user upgrade' in w for w in _logged(loc)['warning'])
     page = __neoMetaModel__.renderTemplate(loc)
     assert 'Island Survival Hours File' in page and 'No up-front costs' in page
@@ -7630,7 +7647,8 @@ def _testIslandRuns():
     assert rates['recordResults'] is None and rates['reliabilityMetrics']['upgraded']['saidi'] < rates['reliabilityMetrics']['existing']['saidi'] and len(rates['islandLoads']) == 101
     assert not Path(ratesLoc, model.RECORD_YEARS_FILE).exists() and Path(ratesLoc, model.ISLAND_LOADS_FILE).exists()
     # Failure rates give no times, so nothing overlaps or touches, and the workflow says so and no more.
-    assert 'Overlapping outages: none.' in _methods(ratesLoc) and not any('the hours run on' in line for line in _methods(ratesLoc)) and any('the hours run on' in line for line in methods)
+    assert 'Overlapping outages: none.' in _methods(ratesLoc) and [line.split(': ')[0] for line in _methods(ratesLoc) if line.startswith('Islands')] == [about for about in abouts if 'during cover' not in about]
+    assert any('or over 24 start hours spread over the year since these outages have no start time, or until power returns.' in line for line in _methods(ratesLoc))
     # They have the metrics by load group in an average year.
     assert len(rates['reliabilityGroups']) == 5 and all(g['years'] == [] for g in rates['reliabilityGroups']) and set(pd.read_csv(Path(ratesLoc, model.LOAD_GROUPS_FILE))['year']) == {'all'}
     _groupsAddUp(rates['reliabilityGroups'], None, 1)
@@ -7663,7 +7681,8 @@ def _testCallerRun():
     ownNames = re.compile(r'(?i)(existing|upgraded) circuit(?! file)|\bislands?\b(?! (load shedding|survival|file))')
     left = [(line, found.group()) for line in methods + warnings for found in [ownNames.search(line)] if found]
     assert not left, left
-    assert any(line.startswith('Microgrids: 2 from input_islands.csv') and 'Island Load Shedding is On, so a microgrid carries' in line for line in methods)
+    assert any(line.startswith('Microgrids: 2 from input_islands.csv') for line in methods) and any(line.startswith('Microgrids, load shedding: Island Load Shedding is On, so a microgrid carries') for line in methods)
+    assert ('Microgrids, loads outside them: a load outside every microgrid gets nothing from one, so it is out exactly as on the circuit without the microgrids.') in methods
     assert any('On the Microgrid tab each load has a weighted time, its time out when the outage happens on the circuit with the microgrids' in line for line in methods)
     # The numbers and the files are those of the run with the model's own names, but for the names of the options and the map's words.
     drop = ('fileNames', 'mapHtml')
@@ -7779,7 +7798,8 @@ def _testLogFiles(workDir):
     assert data['loggedWarnings'] == 2 and all('Outages 2 and 3 overlap in time' in w for w in _logged(loc)['warning']) and model.WARNINGS_LOG_FILE in data['fileNames']
     assert overlapLine() == ('Overlapping outages: 1 group, each evaluated as one outage. Where the outages of a group put a load out at overlapping times, that is one interruption, which counts once, in the outage that cut the load off first. '
         'Outages that are not in one group count apart, even when one starts just as another ends, so a load that both put out has two interruptions.')
-    assert any('While an overlapping outage inside the island keeps its loads out, the hours run on.' in line and 'They are out for 10 seconds, a momentary interruption, as with a generator' in line for line in _methods(loc))
+    assert any(line.startswith('Islands, a failure inside during cover: while an overlapping outage inside the island keeps its loads out, the hours run on.') for line in _methods(loc))
+    assert any(line.startswith('Islands, takeover and hours: the loads an island acts for are out for 10 seconds, a momentary interruption, as with a generator') for line in _methods(loc))
     Path(loc, model.DEFAULT_OUTAGES).write_text(header + first)
     data = run()
     assert data['loggedWarnings'] == 0 and not Path(loc, model.WARNINGS_LOG_FILE).exists() and model.WARNINGS_LOG_FILE not in data['fileNames'] and model.METHODS_LOG_FILE in data['fileNames']
