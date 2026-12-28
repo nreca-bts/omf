@@ -499,12 +499,12 @@ This is omf's list of the run's files, the results tables as CSV files, the logs
 
 Every time in the results files that says how long power is out, or how long something lasts in an outage, is in seconds, in a column with `seconds` in its name. `duration_seconds` is the length of an outage or an interruption, and `customer_outage_seconds` the customers' time out, each customer's added up. SAIDI and CAIDI stay in minutes, the unit of IEEE 1366, and the map files keep the units of the map. A file about outages starts with the outage's columns, its ID, cause, start, end, duration, failed component and component type, as far as it has them. In `customer_outage_cost_reductions_by_upgrade.csv` the upgrade comes before the outage.
 
-A run on an outage record also writes its results date by date, each on the existing circuit and on the upgraded circuit. An interruption counts in the year and month it starts, and rates are per customer.
+A run on an outage record also writes its results date by date, each on the existing circuit and on the upgraded circuit. An interruption counts in the year it starts, and rates are per customer.
 
 | file | what it holds |
 | --- | --- |
 | `existing_vs_upgraded_indices_by_year.csv` | SAIDI, SAIFI, CAIDI, ASAI, MAIFI_E and the energy not served of each calendar year of the record. ASAI splits a sustained interruption at January 1. |
-| `existing_vs_upgraded_customer_outage_time_by_month.csv` | The customer outage time of each month with an outage, momentary interruptions included. |
+| `existing_vs_upgraded_customer_outage_time_by_month.csv` | The Outage timeline chart's total of each month with an outage. An outage counts in the month it starts, on the upgraded circuit times how often it still happens, and momentary interruptions are left out, so a month with nothing else has 0. |
 | `existing_vs_upgraded_loads_by_outage.csv` | The loads each outage interrupts, their count, customer outage time and average time out, and the loads a generator or an island carries in it. A load an earlier overlapping outage already has out is that outage's. |
 | `existing_vs_upgraded_caidi_by_load_category.csv` | CAIDI of the critical and the noncritical loads, in an island and outside, with islands or critical loads alone. |
 | `existing_vs_upgraded_interruptions.csv` | Every stretch of every load's interruptions, `out`, `takeover` for the 10 seconds a generator or an island takes to start, `fed` while it carries the load, the one kind with power, and `ran_out` once its cover is over. |

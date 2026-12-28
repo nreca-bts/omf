@@ -5337,9 +5337,32 @@ def _run(loc, inputs=None, keep=False, cleared=('customers',)):
         framework.KEEP_RUNTIME_FILE_DIRECTORY = saved
     assert not os.path.isfile(pJoin(loc, 'stderr.txt')), open(pJoin(loc, 'stderr.txt')).read()
     data = json.loads(Path(loc, 'allOutputData.json').read_text())
-    # Every full run's explanations agree with its numbers, on both circuits.
+    # Every full run's explanations agree with its numbers, on both circuits, and its file by month with its outage timeline.
     assert _explanationsAgree(data) == len(data['outages']) * len(data['portfolioNames'])
+    _monthsAgree(data, loc)
     return data
+
+
+def _timelineTotals(statistics, circuit):
+    ''' The months of a circuit's bars in the Outage timeline chart with each bar's minutes, {month: minutes}, as the page adds them
+	up. A month with no outage has no bar, and one whose outages leave no sustained interruption has a bar of 0. '''
+    bars = {month: [values[k] for values in statistics[circuit]['timeline'].values() if values[k] is not None] for k, month in enumerate(statistics['months'])}
+    return {month: sum(values) for month, values in bars.items() if values}
+
+
+def _monthsAgree(data, loc):
+    ''' The file by month of a full run with a record (RECORD_MONTHS_FILE) has the months and the totals of the Outage timeline
+	chart, for each circuit the chart shows. The chart has a cause's minutes to a tenth. '''
+    if data['recordResults'] is None:
+        assert not Path(loc, model.RECORD_MONTHS_FILE).exists() and data['statistics']['months'] == []
+        return
+    file = pd.read_csv(Path(loc, model.RECORD_MONTHS_FILE))
+    assert list(file['circuit'].unique()) == data['portfolioNames']
+    for circuit, name in zip(('existing', 'upgraded'), data['portfolioNames']):
+        rows, bars = file[file['circuit'] == name], _timelineTotals(data['statistics'], circuit)
+        assert rows['month'].tolist() == list(bars), (name, rows['month'].tolist(), list(bars))
+        assert all(abs(seconds / 60 - minutes) <= 0.05 * len(data['statistics']['causes']) + 1e-6 for seconds, minutes in zip(rows['customer_outage_seconds'], bars.values())), (name, rows, bars)
+        assert rows['customer_outage_seconds'].tolist() == [round(row[circuit] * 60, 3) for row in data['recordResults']['months']]
 
 
 def _record(name):
@@ -5965,8 +5988,8 @@ def _testDefaultModelUpgradeRuns():
     assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month with a recorded outage has a bar for the existing circuit and, when circuit upgrades '
         'are proposed, one at its right for the upgraded circuit. A bar stacks the customer outage time of the month\'s outages of each cause')
     assert 'An outage\'s time on the upgraded circuit is its customer outage time when it happens there times how often it still happens' in notes['timeline'][0]
-    assert notes['timeline'][0].endswith('A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. existing_vs_upgraded_customer_outage_time_by_month.csv counts '
-        'those too, each interruption in the month it starts.')
+    assert notes['timeline'][0].endswith('A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. existing_vs_upgraded_customer_outage_time_by_month.csv holds '
+        'the chart\'s monthly totals, in seconds.')
     assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('The outages by cause and by failed component type (of each outage\'s first component)')
     assert notes['statistics'][0].endswith('on the existing circuit and, when circuit upgrades are proposed, beside it on the upgraded circuit. An outage is counted on a circuit when it happens there, and a '
         'cause or component type with no outage on a circuit reads 0 there.')
@@ -7269,9 +7292,9 @@ def _testMomentaryIslands(workDir):
 def _testRecordResults(workDir):
     ''' A record's results by year, month, outage and category of load, against numbers worked out by hand on the small circuit. '''
     # Outage 1 lasts 180 minutes over New Year, an hour of it in 2023. The island carries load_crit for two hours, so it is out
-    # for the takeover in December and for the last hour in January. Outage 2 is momentary, 200 seconds, and outage 3 fails
-    # the span inside the island for 60 minutes.
-    evaluator, result, islands = _islandEvaluator([('1', 'line.l_main', '2023-12-31 23:00', 180), ('2', 'line.l_main', '2024-05-01 00:00', 200 / 60), ('3', 'line.l_in', '2024-05-02 00:00', 60)], workDir,
+    # for the takeover in December and for the last hour in January. Outage 2 is momentary, 200 seconds, and alone in its month,
+    # and outage 3 fails the span inside the island for 60 minutes.
+    evaluator, result, islands = _islandEvaluator([('1', 'line.l_main', '2023-12-31 23:00', 180), ('2', 'line.l_main', '2024-03-01 00:00', 200 / 60), ('3', 'line.l_in', '2024-05-02 00:00', 60)], workDir,
         text=ISLANDS_HEADER + 'MG,sw_mg,load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n', hours=_islandHours(['MG']), critical='load_crit load_out', shedding=True)
     feeder, source = evaluator.feeder, model.HistoryRecord('')
     source.years, source.firstYear, source.lastYear = 2, 2023, 2024
@@ -7286,12 +7309,15 @@ def _testRecordResults(workDir):
     # With the island load_crit has a takeover in 2023 and an hour out from 1:00 of January 1, 2024.
     assert near(first['upgraded'], saidi=135, saifi=0.75, caidi=180, maifi=0.25, asai=1 - 180 / (4 * 365 * 1440))
     assert near(second['upgraded'], saidi=45, saifi=0.75, caidi=60, maifi=1, asai=1 - (3 * 120 + 60 + 120) / (4 * 366 * 1440))
-    # The months count every interruption in the month it starts, the momentary ones included.
-    assert [r['month'] for r in tables['months']] == ['2023-12', '2024-01', '2024-05']
-    assert [round(r['existing'], 4) for r in tables['months']] == [720, 0, round(4 * 200 / 60 + 120, 4)] and [round(r['upgraded'], 4) for r in tables['months']] == [round(540 + 1 / 6, 4), 60, round(4 * 200 / 60 + 120, 4)]
+    # The months are the ones an outage starts in, and each has the outage timeline's total. The hour the island leaves load_crit out
+    # in January counts in December with its outage, so January has no row, and the momentary interruptions, the takeover and all of
+    # March, count nothing.
+    assert [r['month'] for r in tables['months']] == ['2023-12', '2024-03', '2024-05']
+    assert [round(r['existing'], 4) for r in tables['months']] == [720, 0, 120] and [round(r['upgraded'], 4) for r in tables['months']] == [600, 0, 120]
     # The outage timeline has an outage's time in the month the outage starts, the last hour of outage 1 with the rest in December,
     # and leaves momentary interruptions out, the takeover and all of outage 2.
     timeline = model.statistics(evaluator.outages, evaluator.existingResult(), result)
+    assert all({r['month']: r[circuit] for r in tables['months']} == _timelineTotals(timeline, circuit) for circuit in ('existing', 'upgraded'))
     assert timeline['months'][0] == '2023-12' and timeline['months'][-1] == '2024-05' and [timeline[circuit]['timeline']['equipment'][k] for circuit in ('existing', 'upgraded') for k in (0, 1, -1)] == [720, None, 120, 600, None, 120]
     # Each outage's loads, their count, their minutes and the ones the island carries.
     one, two, three = tables['outages']

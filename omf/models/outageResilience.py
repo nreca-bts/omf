@@ -1049,8 +1049,8 @@ ISLAND_LOADS_COLUMNS = ('island_name', 'boundary_component_name', 'load_name', '
 	'seconds_carried_per_year')
 # The results of a record of outages outage by outage and date by date (recordResults), which a run on failure rates does not
 # write, each on the existing circuit and on the upgraded circuit, every stretch of every load's interruptions, the
-# reliability indices of each calendar year, the customer outage time of each month, the loads each outage interrupts, and with
-# islands or critical loads the CAIDI of each category of load.
+# reliability indices of each calendar year, the Outage timeline chart's total of each month, the loads each outage interrupts,
+# and with islands or critical loads the CAIDI of each category of load.
 RECORD_INTERRUPTIONS_FILE = 'existing_vs_upgraded_interruptions.csv'
 RECORD_YEARS_FILE = 'existing_vs_upgraded_indices_by_year.csv'
 RECORD_MONTHS_FILE = 'existing_vs_upgraded_customer_outage_time_by_month.csv'
@@ -9583,6 +9583,18 @@ def _summaryRow(result):
 	row.update({key: None if t[key] is None else round(t[key], n) for key, n in digits.items()})
 	return row
 
+def timelineMinutes(outages, result):
+	''' The customer-minutes of the Outage timeline chart's bars on a Result's circuit, a Series by cause and month of the dated
+	outages, an outage's cause its first component's and its month the one it starts in. They are the outage's customer-minutes
+	of sustained interruptions when it happens on the circuit times how often it happens there compared with the record (its
+	times a year there over its rate in the record), so the existing circuit's are as recorded. The chart (statistics) and the
+	file of its monthly totals (recordResults) both take them from here. The Result needs its details. '''
+	dated = [e for e in outages if e.start is not None]
+	when = pd.DataFrame({'month': [pd.Period(e.start, freq='M') for e in dated], 'cause': [e.category for e in dated], 'rate': [e.weight for e in dated]}, index=[e.id for e in dated])
+	rows = result.outageRows.loc[when.index]
+	minutes = rows['customer_minutes'] * (rows['weight'] / when['rate']).where(when['rate'] > 0, 1.0)
+	return minutes.groupby([when['cause'], when['month']]).sum()
+
 def statistics(outages, existingResult, upgradedResult):
 	''' The Outage timeline section's numbers for each of its two circuits, the existing circuit and the upgraded circuit (the
 	existing circuit again when nothing is proposed, upgradedResult None), as {'months', 'causes', 'existing', 'upgraded'},
@@ -9591,17 +9603,14 @@ def statistics(outages, existingResult, upgradedResult):
 	  outages a year by cause in words (causeWords) and by failed component type, each of an outage's first component
 	  (Outage.category, Outage.componentType), the most costly first. An outage counts on a circuit when it happens there,
 	  its times a year there above 0 to OUTAGE_ROW_DECIMALS.
-	- timeline holds the dated outages' customer-minutes of each cause of causes in each month of months, a list by month
-	  for each cause, an outage's cause its first component's. An outage's customer-minutes when it happens on the circuit
-	  count times how often it happens there compared with the record (its times a year there over its rate in the record),
-	  so the existing circuit's are as recorded. A month with no outage of a cause has None for it.
+	- timeline holds the dated outages' customer-minutes of each cause of causes in each month of months (timelineMinutes), a
+	  list by month for each cause, to a tenth of a minute. A month with no outage of a cause has None for it.
 	- months runs from the month of the first start to the month of the last, and causes are the causes the dated outages
 	  have, in the order of CATEGORIES. Both are empty when no outage has a start, as with failure rates. '''
 	ids = [e.id for e in outages]
 	dated = [e for e in outages if e.start is not None]
 	months = pd.period_range(min(e.start for e in dated), max(e.start for e in dated), freq='M') if dated else []
 	causes = [cause for cause in CATEGORIES if any(e.category == cause for e in dated)]
-	when = pd.DataFrame({'month': [pd.Period(e.start, freq='M') for e in dated], 'cause': [e.category for e in dated], 'rate': [e.weight for e in dated]}, index=[e.id for e in dated])
 	def circuit(result):
 		rows = result.outageRows.loc[ids]
 		table = pd.DataFrame({'category': [causeWords(e.category) for e in outages], 'component_type': [e.componentType for e in outages], 'outages_per_year': rows['weight'],
@@ -9614,8 +9623,7 @@ def statistics(outages, existingResult, upgradedResult):
 			return json.loads(grouped.to_json(orient='records'))
 		timeline = {}
 		if dated:
-			minutes = rows.loc[when.index, 'customer_minutes'] * (rows.loc[when.index, 'weight'] / when['rate']).where(when['rate'] > 0, 1.0)
-			sums = minutes.groupby([when['cause'], when['month']]).sum()
+			sums = timelineMinutes(outages, result)
 			timeline = {cause: [round(float(sums[(cause, month)]), 1) if (cause, month) in sums.index else None for month in months] for cause in causes}
 		return {'byCause': breakdown('category'), 'byComponent': breakdown('component_type'), 'timeline': timeline}
 	return {'months': [str(month) for month in months], 'causes': causes, 'existing': circuit(existingResult),
@@ -10161,13 +10169,13 @@ def loadGroups(feeder, critical, islands):
 def recordResults(feeder, customers, outages, source, existingResult, upgradedResult, momentaryMinutes, critical=frozenset(), islands=()):
 	''' The results of a record of outages by calendar year, by month, by outage and by category of load, on the existing
 	circuit and on the upgraded circuit (None for each when nothing is proposed), as (the run's recordResults, {file name:
-	DataFrame}). Every number comes from the stretches of recordStretches.
+	DataFrame}). Every number but the months' comes from the stretches of recordStretches.
 	- years, each calendar year of the record and any later year an interruption lasts into, has the outages that start in it and
 	  each circuit's saidi, saifi, caidi, asai, maifi and unserved_kwh. An interruption counts in the year it starts, sustained when longer
 	  than momentaryMinutes, and rates are per customer of the circuit. asai alone splits a sustained interruption at January 1
 	  and divides by the year's own minutes. The indices of reliabilityMetrics are an average year of the record instead.
-	- months, each month an outage or an interruption starts in, has each circuit's customer-minutes of the interruptions that
-	  start in it, momentary ones included.
+	- months, each month an outage starts in, has each circuit's total of the month's bar in the Outage timeline chart
+	  (timelineMinutes), 0 when its outages leave momentary interruptions alone.
 	- outages, each outage of the record, has its times, its failed components and on each circuit the loads it interrupts, their
 	  count, its customer-minutes, momentary interruptions included, its average_minutes, the customer-minutes a load
 	  interrupted, and the loads a generator or an island carries through some of it. An interruption belongs to the outage that
@@ -10184,9 +10192,8 @@ def recordResults(feeder, customers, outages, source, existingResult, upgradedRe
 	starts = {outage.id: outage.start for outage in outages}
 	years = sorted(set(range(source.firstYear, source.lastYear + 1)).union(*(counted.years() for counted in indices.values())))
 	yearRows = [{'year': int(year), 'outages': sum(start.year == year for start in starts.values()), **each(lambda circuit: indices[circuit].of(year))} for year in years]
-	monthOf = {circuit: out['customer_minutes'].groupby(out['start'].dt.strftime('%Y-%m')).sum() for circuit, out in outOf.items()}
-	months = sorted({start.strftime('%Y-%m') for start in starts.values()} | {month for sums in monthOf.values() for month in sums.index})
-	monthRows = [{'month': month, **each(lambda circuit: _to9(monthOf[circuit].get(month, 0.0)))} for month in months]
+	monthOf = {circuit: timelineMinutes(outages, circuits[circuit]).groupby(level='month').sum() for circuit in tables}
+	monthRows = [{'month': str(month), **each(lambda circuit: _to9(monthOf[circuit][month]))} for month in monthOf['existing'].index]
 	byOutage = {circuit: dict(iter(table.groupby('outage_id'))) for circuit, table in tables.items()}
 	outByOutage = {circuit: dict(iter(out.groupby('outage_id'))) for circuit, out in outOf.items()}
 	def loadsOf(outageId):
@@ -10477,8 +10484,8 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'timeline': [f'Each month with a recorded outage has a bar for {names.theExisting} and, when circuit upgrades are proposed, one at its right for {names.theUpgraded}. A bar stacks the customer '
 			'outage time of the month\'s outages of each cause, an outage of several causes under its first component\'s cause. The times on '
 			f'{names.theExisting} are as recorded. An outage\'s time on {names.theUpgraded} is its customer outage time when it happens there times how often it still happens compared '
-			f'with the record. A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. {RECORD_MONTHS_FILE} counts those too, each interruption in the month it '
-			'starts.'] if p['outageSource'] == 'outages' else [],
+			f'with the record. A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. {RECORD_MONTHS_FILE} holds the chart\'s '
+			'monthly totals, in seconds.'] if p['outageSource'] == 'outages' else [],
 		'statistics': ['The outages by cause and by failed component type (of each outage\'s first component), with their customer outage time and their customers\' cost a '
 			f'year, on {names.theExisting} and, when circuit upgrades are proposed, beside it on {names.theUpgraded}. An outage is counted on a circuit when it happens there, and a '
 			'cause or component type with no outage on a circuit reads 0 there.'],
