@@ -2996,6 +2996,12 @@ class Customers:
 # Outages and where they come from (OutageSource, OutageSet).
 # ----------------------------------------------------------------------------------------------------------------------
 
+def isOver(minutes, limit):
+	''' Whether a time or a length of time is over a limit, all in minutes. Such numbers are sums and differences of rounded ones, so
+	one that equals the limit can come out a hair over it. One is over the limit from 1e-8 minutes past it, which is more than the
+	rounding makes and less than a microsecond, the finest time the model keeps. '''
+	return minutes > limit + 1e-8
+
 class Outage:
 	''' One outage: the components that failed together, when (start: None when the outage may happen at any time),
 	how long, why (a cause for each component), and how many times a year an outage like it happens (weight). '''
@@ -7123,7 +7129,7 @@ class BackupSimulator:
 		steps = max(1, int(math.ceil(hours * SURVIVAL_STEPS_PER_HOUR)))
 		feeder = self.feeder
 		def out(load, minute):
-			return outWhen is None or any(a <= minute < b for a, b in outWhen.get(load, ()))
+			return outWhen is None or any(isOver(b, minute) and not isOver(a, minute) for a, b in outWhen.get(load, ()))
 		return [sum(feeder.loadKw(l, startHour + i / SURVIVAL_STEPS_PER_HOUR) for l in loads if out(l, i * 60.0 / SURVIVAL_STEPS_PER_HOUR)) for i in range(steps)]
 
 	def run(self, system, profile):
@@ -7334,7 +7340,7 @@ class OutageCredit:
 
 	def dollars(self, load, minutes):
 		''' Return the credit a load's customers earn for an interruption of these minutes. '''
-		return self.perCustomer * self.customers.count(load) if self.perCustomer > 0 and minutes > self.afterMinutes else 0.0
+		return self.perCustomer * self.customers.count(load) if self.perCustomer > 0 and isOver(minutes, self.afterMinutes) else 0.0
 
 
 class Costs:
@@ -7932,6 +7938,8 @@ class Evaluator:
 			cases = alternatives[outage.id]
 			out.devices[outage.id] = ', '.join(dict.fromkeys(status.device for _, _, status in cases if status.device))
 			for _, _, status in cases:
+				# A load's time out can be the sum of two switching times.
+				status.rows = [(load, start, self._endOf(start, end)) for load, start, end in status.rows]
 				for note in status.notes:
 					_addNote(out.notes, note)
 				out.lends += [(outage.id, head, kw, ties) for head, (kw, ties) in status.lends.items()]
@@ -7983,7 +7991,7 @@ class Evaluator:
 				for d in happened:
 					farOut = statuses[d.id].vertexOut.get(far, 0.0) if d is not e else 0.0
 					a, b = max(restored, offset[d.id]), min(repaired, offset[d.id] + farOut)
-					if b > a:
+					if isOver(b, a):
 						intervals[load].append((a, b, e))
 						_addNote(out.notes, f'Outages {e.id} and {d.id} overlap, so {self.feeder.label(load)}, which a tie restores in outage {e.id}, has no power while outage {d.id} '
 							'takes the tie\'s far end out.')
@@ -7996,7 +8004,7 @@ class Evaluator:
 			if not blocks:
 				continue
 			first, last = min(a for spans in blocks.values() for a, _ in spans), max(b for spans in blocks.values() for _, b in spans)
-			startHour = _hourOfYear(t0 + pd.Timedelta(minutes=first)) if happened[0].start is not None else None
+			startHour = _hourOfYear((t0 + pd.Timedelta(minutes=first)).round('us')) if happened[0].start is not None else None
 			outWhen = {l: [(a - first, b - first) for a, b in spans] for l, spans in blocks.items()}
 			covers.append((first, set(blocks), self.backup.coverage(system, sorted(blocks), last - first, startHour, outWhen), system))
 		combinations, capped = self._combinations(covers)
@@ -8011,11 +8019,21 @@ class Evaluator:
 		outage that cut the load off first. '''
 		merged = []
 		for a, b, e in sorted(parts, key=lambda part: (part[0], part[1])):
-			if merged and a <= merged[-1][1]:
+			if merged and not isOver(a, merged[-1][1]):
 				merged[-1] = (merged[-1][0], max(merged[-1][1], b), merged[-1][2])
 			else:
 				merged.append((a, b, e))
-		return merged
+		return [(a, self._endOf(a, b), e) for a, b, e in merged]
+
+	def _endOf(self, start, end):
+		''' The end of an interruption from start to end, in minutes on a timeline. One that is longer than the Momentary Threshold by
+		rounding alone (isOver) ends where it is no longer than the threshold, so that it counts as momentary wherever its length is
+		read. '''
+		if end - start <= self.momentaryMinutes or isOver(end - start, self.momentaryMinutes):
+			return end
+		end = start + self.momentaryMinutes
+		# This sum is rounded too, by less than the step to the next number.
+		return math.nextafter(end, start) if end - start > self.momentaryMinutes else end
 
 	def _combinations(self, covers):
 		''' ([(probability, {load: minute its backup runs out}, {system key: gallons})] over the backup systems' outcomes, whether
@@ -8053,6 +8071,8 @@ class Evaluator:
 			for system, amount in burned.items():
 				out.rows[outageId]['fuel_gallons'] += weight * amount
 				out.fuelBySystem[system] += weight * amount
+		# Every length below, and in the tables made from it, is the difference of a stretch's two times.
+		rows = [(load, start, self._endOf(start, end), outage, kind) for load, start, end, outage, kind in rows]
 		# Each load's stretches by one outage in this outcome, by (outage id, load), as the end of the last, whether an
 		# interruption is sustained, the minutes a generator carries the load and those of its takeovers, and whether the load
 		# is out after its generator's cover ends.

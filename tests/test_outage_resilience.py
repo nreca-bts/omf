@@ -4037,6 +4037,89 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     assert [(pick['option'].name, pick['step'], pick['replaced'], pick['replaced_step']) for pick in swapSearch.picks] == [('recloser', 2, 'fuse', 1)] and [s['replaced_step'] for s in steps] == [None, 1]
 
 
+def _testRoundedTimes(feeder, customers):
+    ''' A time or a length that equals a limit does not pass it because floats round its sum (isOver, Evaluator._endOf), and one a
+	microsecond past the limit does. The limits are the Momentary Threshold, the hours of the outage credit, a generator's quarter
+	hours of fuel, the hour it starts in and the other times of a group of overlapping outages. '''
+    microsecond, day, load = 1 / 6e7, pd.Timestamp('2024-03-01 00:00'), 'load_3035'
+    span, below, loads2 = 'line.l_3030_3035', feeder.loadsBelowElement('line.l_3030_3035'), len(feeder.loadsBelowElement('line.cb_201'))
+    assert load in below
+    minutesTo = lambda start: (start - day).total_seconds() / 60
+    costs = model.buildCosts({**model.readInputs(model.defaultInputs()), 'outageCreditPerCustomer': 10.0}, customers, feeder)
+    generator = model.BackupDER('generator', 'generator', load, 1000, 0, 20, 0, feeder, kw=50, fuelGal=100)
+    def evaluated(outages, threshold=5.0, engine=None, upgrades=(), coverage=None):
+        made = [model.Outage(i, element, minutes, 'equipment', 1.0, 'history', start=start) for i, element, start, minutes in outages]
+        evaluator = model.Evaluator(feeder, customers, model.OutageSet(made), engine or DownstreamExtent(feeder, momentaryMinutes=threshold), costs, settings={'momentaryMinutes': threshold})
+        evaluator.backup.coverage = coverage or evaluator.backup.coverage
+        return evaluator.details(evaluator.evaluate(model.UpgradeSet('generator', list(upgrades))) if upgrades else evaluator.existingResult())
+    counts = lambda result: tuple(round(result.totals[key] * customers.total, 6) for key in ('saifi', 'maifi'))
+    # Every record below has an outage of the whole of feeder 2 for 60 days, and the others, on feeder 3, lie within it.
+    long = ('long', 'line.cb_201', day, 86400.0)
+    starts = [day + pd.Timedelta(seconds=401 * k + 1) for k in range(200)]
+    for threshold in (200 / 60, 5.0):
+        # The timeline makes some of 200 outages of the threshold's length longer than it.
+        assert any((minutesTo(start) + threshold) - minutesTo(start) > threshold for start in starts)
+        record = lambda minutes: [long] + [(str(k), span, start, minutes) for k, start in enumerate(starts)]
+        exact, longer = evaluated(record(threshold), threshold), evaluated(record(threshold + microsecond), threshold)
+        assert counts(exact) == (loads2, 200 * len(below)) and counts(longer) == (loads2 + 200 * len(below), 0), (threshold, counts(exact), counts(longer))
+        # The tables made of the lengths count them alike.
+        assert [round(model.loadIndices(exact, feeder, threshold)[key].sum(), 6) for key in ('interruptions', 'momentary')] == [loads2, 200 * len(below)]
+        assert model.loadInterruptions(exact, threshold)['sustainedRate'].sum() == loads2 and exact.ends['0'][load] == {'momentary': 1.0}
+        # A generator does not start for one of exactly the threshold.
+        backed = evaluated(record(threshold), threshold, upgrades=[generator])
+        assert not any(backed.fed[str(k)] for k in range(200)) and backed.totals['fuel_gallons'] == 0
+        # What is left of an outage once the cover of whole hours ends counts the same way, beside the momentary takeover.
+        for hours in range(1, 25):
+            for extra, expected in ((0.0, (len(below) - 1, 2)), (microsecond, (len(below), 1))):
+                left = evaluated([('1', span, day, hours * 60.0 + threshold + extra)], threshold, upgrades=[generator], coverage=lambda *args: [(1.0, hours * 60.0, 1.0)])
+                assert counts(left) == expected, (threshold, hours, extra, counts(left))
+    # 1.1 and 2.2 minutes of switching are 3.3 minutes, though the floats' sum is above 3.3, and the generator does not start.
+    class Switched(model.ExtentEngine):
+        def status(self, outage, state):
+            return model.LoadStatus.fromMinutes({load: 1.1 + 2.2})
+    assert 1.1 + 2.2 > 3.3
+    for upgrades in ((), (generator,)):
+        switched = evaluated([('1', span, day, 60.0)], 3.3, engine=Switched(), upgrades=upgrades)
+        assert counts(switched) == (0, 1) and switched.interruptions['minutes'].tolist() == [3.3] and switched.totals['fuel_gallons'] == 0
+    # An outage of exactly 24 hours earns no credit after 24 hours, and a longer one does.
+    credited = [day + pd.Timedelta(seconds=90401 * k + 1) for k in range(40)]
+    assert any((minutesTo(start) + 1440) - minutesTo(start) > 1440 for start in credited)
+    for extra, dollars in ((0.0, 0.0), (microsecond, 10.0 * len(below))):
+        rows = evaluated([long] + [(str(k), span, start, 1440 + extra) for k, start in enumerate(credited)]).outageRows
+        assert all(abs(rows.at[str(k), 'credit_cost'] - dollars) < 1e-9 for k in range(40)), (extra, rows['credit_cost'].tolist())
+    # A generator burns the fuel of the quarter hours it runs, an outage of 90 minutes alone and in a group, and two of 45 minutes.
+    burned = lambda outages: evaluated(outages, upgrades=[generator]).totals['fuel_gallons']
+    fuel = burned([('1', span, day, 90.0)])
+    rounded = [start for start in starts if (minutesTo(start) + 90) - minutesTo(start) > 90]
+    assert fuel > 0 and len(rounded) > 2 and all(abs(burned([long, ('1', span, start, 90.0)]) - fuel) < 1e-9 for start in rounded[:3])
+    halves = [start for start in starts if (minutesTo(start) + 45) - minutesTo(start) > 45]
+    assert halves and all(abs(burned([long, ('1', span, start, 45.0), ('2', span, start + pd.Timedelta(minutes=90), 45.0)]) - fuel) < 1e-9 for start in halves[:3])
+    # It runs from the hour its outage starts in, though the sum of the times falls a billionth of a second short of the hour.
+    asked, at = [], pd.Timestamp('2024-05-01 10:00')
+    def recorder(system, loads, outMinutes, startHour=None, outWhen=None):
+        asked.append(startHour)
+        return [(1.0, outMinutes, 1.0)]
+    firsts = [at - pd.Timedelta(seconds=401 * k + 1) for k in range(200)]
+    short = [first for first in firsts if first + pd.Timedelta(minutes=(at - first).total_seconds() / 60) < at]
+    for first in short[:3]:
+        evaluated([('long', 'line.cb_201', first, 1440.0), ('1', span, at, 90.0)], upgrades=[generator], coverage=recorder)
+    assert short and set(asked) == {model._hourOfYear(at)}, asked
+    # Two outages that touch, in one group since the long one overlaps both, are one interruption.
+    apart = [start for start in starts if minutesTo(start) + 1234 / 60 < minutesTo(start + pd.Timedelta(seconds=1234))]
+    for start in apart[:3]:
+        touching = evaluated([long, ('1', span, start, 1234 / 60), ('2', span, start + pd.Timedelta(seconds=1234), 60.0)])
+        assert counts(touching) == (loads2 + len(below), 0), counts(touching)
+    # A load a tie restores in outage 1 is not out again when the tie's far end goes out just as outage 1 is repaired.
+    class Tied(model.ExtentEngine):
+        def status(self, outage, state):
+            return model.LoadStatus([(load, 0.0, 20.0)], tieFar={load: 'far'}) if outage.id == '1' else model.LoadStatus(vertexOut={'far': outage.minutes} if outage.id == '2' else {})
+    late = [start for start in starts if minutesTo(start) + 1234 / 60 > minutesTo(start + pd.Timedelta(seconds=1234))]
+    for start in late[:3]:
+        restored = evaluated([long, ('1', span, start, 1234 / 60), ('2', span, start + pd.Timedelta(seconds=1234), 60.0)], engine=Tied())
+        assert restored.interruptions['minutes'].round(6).tolist() == [20.0] and not any('far end out' in note for note in restored.notes), (restored.interruptions, restored.notes)
+    assert apart and late
+
+
 def _testEffects(feeder, tied, customers, history, candidates, zones, costs, beyond, workDir):
     ''' The effect rules. Undergrounding in a record takes a buried component out of an outage, so one buried span of two
 	leaves the outage as the failure of the other, and nothing else changes, momentaries and every cause gone. The other
@@ -7037,6 +7120,9 @@ class PartTests(unittest.TestCase):
 
     def test_evaluator(self):
         _testEvaluator(feeder(), customers(), history(), candidates(), zones(), costs(), beyond(), remoteTie())
+
+    def test_rounded_times(self):
+        _testRoundedTimes(feeder(), customers())
 
     def test_effects(self):
         _testEffects(feeder(), tied(), customers(), history(), candidates(), zones(), costs(), beyond(), workDir())
