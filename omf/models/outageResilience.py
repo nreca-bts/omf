@@ -9048,15 +9048,26 @@ class GreedySearch(Optimizer):
 		self.dropped = set()
 		self.drops = []
 		self.leftOut = []
+		self.underFloor = []
 		self.trials = {}
 		self.steps = []
 		self.log = []
 		self.logged = []
 		self.done = False
 
+	@staticmethod
+	def marginal(before, after):
+		''' What an option adds, from the totals of the Results without it and with it, as (the drop in the customers' cost of
+		outages, the drop in the utility's, the rise in the yearly cost, the benefit/cost ratio). The ratio is the first over the
+		rise in the yearly cost, infinite for a free option that avoids anything, and 0 for one that avoids nothing and costs
+		nothing. '''
+		gain, cost = before['customer_cost'] - after['customer_cost'], after['annual_cost'] - before['annual_cost']
+		return gain, before['utility_cost'] - after['utility_cost'], cost, gain / cost if cost > 0 else (math.inf if gain > 0 else 0.0)
+
 	def begin(self, evaluator):
 		''' Start the search on an evaluator by installing the custom user upgrades, in file order, or with a budget the
-		best benefit/cost first. '''
+		best benefit/cost first. underFloor keeps each one whose ratio as it goes in is under the floor, as (the option, the
+		drop in the customers' cost of outages, the rise in the yearly cost), for the run's warnings (underFloorWarnings). '''
 		self.evaluator = evaluator
 		self.discountRate = evaluator.discountRate
 		self.feeder = evaluator.feeder
@@ -9065,11 +9076,14 @@ class GreedySearch(Optimizer):
 		self.currentResult = evaluator.existingResult()
 		def install(options):
 			for option in options:
-				upgrades = [m for c in self.chosen for m in c.upgrades] + option.upgrades
+				upgrades, before = [m for c in self.chosen for m in c.upgrades] + option.upgrades, self.currentResult.totals
 				self.currentResult = evaluator.evaluate(UpgradeSet(f'Installed: {option.name}', upgrades, trial=True, origin='greedy', base=self.currentResult, changed=option.upgrades))
 				self.chosen.append(option)
 				self.picks.append({'option': option, 'step': None, 'replaced': '', 'replaced_step': None})
 				self.accepted.append((option, None, self.currentResult))
+				gain, _, cost, ratio = self.marginal(before, self.currentResult.totals)
+				if option.origin == 'custom user upgrade' and ratio < self.floor:
+					self.underFloor.append((option, gain, cost))
 		install(self.islands)
 		order = self.installed if self.budget is None else self.pickInstalled()
 		install(order)
@@ -9102,12 +9116,10 @@ class GreedySearch(Optimizer):
 				fitting.append(option)
 				trial = self.evaluator.evaluate(UpgradeSet(f'Custom user upgrade trial {len(order) + 1}: {option.name}', upgrades + option.upgrades, trial=True, origin='greedy',
 					base=result, changed=option.upgrades))
-				t, now = trial.totals, result.totals
-				gain = now['customer_cost'] - t['customer_cost']
-				cost = t['annual_cost'] - now['annual_cost']
-				ratio = gain / cost if cost > 0 else (math.inf if gain > 0 else 0.0)
+				t = trial.totals
+				gain, utilityGain, cost, ratio = self.marginal(result.totals, t)
 				row = self._log(0, option, None, 'tried, not the best', inRound)
-				row.update({'marginal_avoided_cost': round(gain, 2), 'marginal_avoided_utility_cost': round(now['utility_cost'] - t['utility_cost'], 2), 'marginal_annual_cost': round(cost, 2),
+				row.update({'marginal_avoided_cost': round(gain, 2), 'marginal_avoided_utility_cost': round(utilityGain, 2), 'marginal_annual_cost': round(cost, 2),
 					'marginal_benefit_cost_ratio': round(ratio, 3) if math.isfinite(ratio) else None, 'saifi': round(t['saifi'], 4), 'saidi': round(t['saidi'], 4), 'fits_budget': 'yes'})
 				if best is None or ratio > best[0]:
 					best = (ratio, option, trial, row)
@@ -9284,11 +9296,8 @@ class GreedySearch(Optimizer):
 		if self.trials:
 			best, first = None, not self.steps
 			for name, (option, replaced, row, changes) in self.trials.items():
-				t, now = results[name].totals, self.currentResult.totals
-				gain = now['customer_cost'] - t['customer_cost']
-				utilityGain = now['utility_cost'] - t['utility_cost']
-				cost = t['annual_cost'] - now['annual_cost']
-				ratio = gain / cost if cost > 0 else (math.inf if gain > 0 else 0.0)
+				t = results[name].totals
+				gain, utilityGain, cost, ratio = self.marginal(self.currentResult.totals, t)
 				row.update({'marginal_avoided_cost': round(gain, 2), 'marginal_avoided_utility_cost': round(utilityGain, 2), 'marginal_annual_cost': round(cost, 2),
 					'marginal_benefit_cost_ratio': round(ratio, 3) if math.isfinite(ratio) else None, 'saifi': round(t['saifi'], 4), 'saidi': round(t['saidi'], 4),
 					'verdict': 'tried, not the best'})
@@ -9522,6 +9531,14 @@ class GreedySearch(Optimizer):
 # ----------------------------------------------------------------------------------------------------------------------
 # Report: ranking, tables, statistics and the map.
 # ----------------------------------------------------------------------------------------------------------------------
+
+def underFloorWarnings(underFloor, floor):
+	''' A warning for each custom user upgrade that is installed though it does not pay, its benefit/cost as it went in under the
+	Benefit/Cost Floor (GreedySearch.begin), with its description, the file's own or else the model's. One with a yearly cost of
+	0 is here only when it saves nothing, and one that makes the outages cost more says so. '''
+	dollars = lambda amount: f'{"-" if round(amount) < 0 else ""}${abs(round(amount)):,}'
+	return [f'{_capital(option.name)} ({option.description}) ' + (f'saves {dollars(gain)} a year' if round(gain) >= 0 else f'raises the customers\' cost of outages by {dollars(-gain)} a year')
+		+ f' and costs {dollars(cost)} a year, under the Benefit/Cost Floor of {floor:g}. It is installed because it is in the Custom User Upgrades file.' for option, gain, cost in underFloor]
 
 def optionSize(option):
 	''' (quantity, unit) of an option for the log: the sum of its upgrades' quantities when they share a unit (feet of line
@@ -12467,6 +12484,7 @@ def work(modelDir, inputDict):
 			+ _inWords(f'{option.name} (${option.upfront():,.0f})' for option in greedy.leftOut) + f'. The custom user upgrades go in the best benefit/cost first while one still '
 			f'fits, and after the {len(installedUpgrades)} that went in (${inCost:,.0f}) {"none of these fits" if several else "this one does not fit"} in what is left, ${p["budget"] - inCost:,.0f}'
 			+ (', which the default model upgrades compete for. ' if defaultModelUpgrades else '. ') + 'Raise the Budget, or leave it blank to install every custom user upgrade.')
+	warnings.extend(underFloorWarnings(greedy.underFloor, floor))
 	if customUserUpgrades and p['budget'] is not None:
 		methods.append(f'With the Budget of ${p["budget"]:,.0f} the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, '
 			+ (f'in the order {_inWords(option.name for option in installedUpgrades)}' if installedUpgrades else 'and none fit') + (f', and {len(greedy.leftOut)} {"was" if len(greedy.leftOut) == 1 else "were"} left out.' if greedy.leftOut else '.')

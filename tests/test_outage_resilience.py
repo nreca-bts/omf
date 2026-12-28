@@ -4753,10 +4753,19 @@ def _testSearchRules(feeder, customers, history, candidates, zones, costs, remot
     unlimited = model.GreedySearch(installed=[idle, automatedTie, spare])
     model.search(unlimited, trunkEvaluator, [])
     assert [c.name for c in unlimited.installed] == ['Idle trim', 'custom user upgrade 1', 'Spare tie'] and unlimited.leftOut == []
+    # The ones that went in under the floor are kept for the run's warnings with what they save and cost, in the order they went in,
+    # and one that is left out is not. One whose ratio is the floor itself reaches it, as an option of the search does.
+    assert [(option.name, gain) for option, gain, _ in picking.underFloor] == [('Idle trim', 0)] and abs(picking.underFloor[0][2] - idle.annualCost(0.07)) < 1e-9
+    assert [option.name for option, _, _ in unlimited.underFloor] == ['Idle trim', 'Spare tie']
+    ratio = model.GreedySearch.marginal(trunkEvaluator.existingResult().totals, trunkEvaluator.evaluate(model.UpgradeSet('tie', automatedTie.upgrades)).totals)[3]
+    for floor, under in ((ratio, []), (math.nextafter(ratio, math.inf), ['custom user upgrade 1'])):
+        exact = model.GreedySearch(floor=floor, installed=[automatedTie])
+        model.search(exact, trunkEvaluator, [])
+        assert ratio > 1 and [option.name for option, _, _ in exact.underFloor] == under, (ratio, floor)
     # A Budget no custom user upgrade fits leaves them all out, and the search then adds nothing that costs anything.
     none = model.GreedySearch(budget=1000, installed=[automatedTie, spare])
     model.search(none, trunkEvaluator, [])
-    assert none.installed == [] and [c.name for c in none.leftOut] == ['custom user upgrade 1', 'Spare tie'] and none.chosen == []
+    assert none.installed == [] and [c.name for c in none.leftOut] == ['custom user upgrade 1', 'Spare tie'] and none.chosen == [] and none.underFloor == []
     guarded = model.GreedySearch(floor=0.001, installed=[automatedTie])
     kept = model.search(guarded, tieEvaluator, [tie])[0]
     assert [(row['option'], row['verdict'], row['detail']) for row in guarded.log] == [(tie.name, 'skipped: tie rule', 'cannot be swapped for custom user upgrade 1')] and kept[0].portfolio.upgrades == automatedTie.upgrades
@@ -6992,6 +7001,60 @@ def _testWorkingDirectory():
     shutil.rmtree(loc, ignore_errors=True)
 
 
+def _underFloorNumbers(loc):
+    ''' The warnings on custom user upgrades that do not pay in a run's warnings log, in its order, as [(the custom user upgrade's
+	name, its description, what it does, the dollars it saves or adds, the dollars it costs)], every one in the form of
+	underFloorWarnings with the floor 1. '''
+    form = re.compile(r'Custom user upgrade (\d+) \((.*)\) (saves|raises the customers\' cost of outages by) \$([\d,]+) a year and costs \$([\d,]+) a year, under the Benefit/Cost Floor of 1\. '
+        r'It is installed because it is in the Custom User Upgrades file\.')
+    found = [form.fullmatch(w) for w in _logged(loc)['warning'] if 'It is installed because it is in' in w]
+    assert all(found), _logged(loc)['warning'].tolist()
+    return [(f'custom user upgrade {m[1]}', m[2], m[3], int(m[4].replace(',', '')), int(m[5].replace(',', ''))) for m in found]
+
+
+def _testUnderFloorRuns():
+    ''' The warning on a custom user upgrade that is installed though it does not pay (underFloorWarnings), in full runs with Default
+	Model Upgrades Off, on the 13-outage record without a Budget and with one, and on failure rates. '''
+    header = ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n'
+    # The sectionalizer of 1 opens where the breaker above it would have reclosed, so it raises the cost of outages. The generator of
+    # 2 saves little. 3, the trim of the bundled file, pays. 4 and 5 are free, and 4, a fuse above no outage, saves nothing, while
+    # 5, trimming where a tree fell, saves something at no cost.
+    rows = ('1,,sectionalizer,bus3005,bus3008,1000\n2,"Generator for the home, load 3056",generator,t_bus3056_l,,9000\n3,Trimming on the backbone of feeder 3,vegetation,bus3030,bus3053,\n'
+        '4,A fuse from the stock,fuse,bus3076,bus3077,0\n5,Trimming by the line crew,vegetation,bus3030,bus3040,0\n')
+    loc = _prepared(' with upgrades that do not pay', {**_record(model.TEST_OUTAGES), model.DEFAULT_CUSTOM_USER_UPGRADES: header + rows})
+    settings = {'defaultModelUpgrades': 'off'}
+    data = _run(loc, settings)
+    under = _underFloorNumbers(loc)
+    assert [(name, does) for name, _, does, _, _ in under] == [('custom user upgrade 1', 'raises the customers\' cost of outages by'), ('custom user upgrade 2', 'saves'), ('custom user upgrade 4', 'saves')], under
+    # The file's own description stands in the brackets, and the model's for a row without one.
+    assert [description for _, description, *_ in under] == ['new sectionalizer at l_3005_3008', 'Generator for the home, load 3056', 'A fuse from the stock'] and under[0][3] > 0 and under[1][4] > 900 and under[2][3:] == (0, 0)
+    assert data['upgradedSet']['count'] == 5 and data['loggedWarnings'] == len(_logged(loc))
+    # With a Budget the warning's numbers are those of the log's row at which the upgrade went in, in the order they went in, and the
+    # one the Budget leaves out has its own warning alone.
+    capped = _run(loc, {**settings, 'budget': '20000'}, cleared=('customers',))
+    log = pd.read_csv(Path(loc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
+    accepted = log[(log['step'] == '0') & (log['verdict'] == 'accepted')]
+    poor = [(row['option'], round(float(row['marginal_avoided_cost'])), round(float(row['marginal_annual_cost']))) for _, row in accepted.iterrows() if row['marginal_benefit_cost_ratio'] != '' and
+        float(row['marginal_benefit_cost_ratio']) < 1]
+    under = [(name, saved if does == 'saves' else -saved, cost) for name, _, does, saved, cost in _underFloorNumbers(loc)]
+    assert under == poor and {name for name, *_ in under} == {f'custom user upgrade {n}' for n in (1, 2, 4)} and capped['upgradedSet']['count'] == 5, (under, poor)
+    tight = _run(loc, {**settings, 'budget': '8000'}, cleared=('customers',))
+    left = [w for w in _logged(loc)['warning'] if w.startswith('The Budget of $8,000 leaves out')]
+    assert len(left) == 1 and 'custom user upgrade 2 ($9,000)' in left[0] and 'custom user upgrade 2' not in {name for name, *_ in _underFloorNumbers(loc)} and tight['upgradedSet']['count'] < 5
+    # The warning names the run's own Benefit/Cost Floor, which the generator reaches here.
+    low = _run(loc, {**settings, 'benefitCostFloor': '0.001'}, cleared=('customers',))
+    said = [w for w in _logged(loc)['warning'] if 'It is installed because it is in' in w]
+    assert low['settings']['benefitCostFloor'] == 0.001
+    assert [w.split(' (')[0] for w in said] == ['Custom user upgrade 1', 'Custom user upgrade 4'] and all('under the Benefit/Cost Floor of 0.001. It is' in w for w in said), said
+    # On failure rates the rule is the same. The trim saves too little there, and the free fuse saves something.
+    ratesLoc = _prepared(' with upgrades that do not pay on failure rates', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + rows})
+    rates = _run(ratesLoc, {**settings, 'outageSource': 'rates'}, cleared=('customers',))
+    assert [(name, does) for name, _, does, _, _ in _underFloorNumbers(ratesLoc)] == [('custom user upgrade 1', 'raises the customers\' cost of outages by'), ('custom user upgrade 2', 'saves'),
+        ('custom user upgrade 3', 'saves')] and rates['settings']['outageSource'] == 'rates', _underFloorNumbers(ratesLoc)
+    for name in (loc, ratesLoc):
+        shutil.rmtree(name, ignore_errors=True)
+
+
 def _testNoUpgradesError():
     ''' The fourth set, a run with no custom user upgrade and Default Model Upgrades Off stops with an error before anything is
 	simulated, since there is nothing to evaluate. '''
@@ -8117,6 +8180,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_working_directory(self):
         _testWorkingDirectory()
+
+    def test_under_floor_runs(self):
+        _testUnderFloorRuns()
 
     def test_no_upgrades_error(self):
         _testNoUpgradesError()

@@ -12,7 +12,7 @@ The model answers these questions.
 
 It is for outages under normal conditions. It is not a recovery tool for storms or major event days, since failure rates are averages over normal weather and the model discards no outage of a record, so leave the outages of such days out of it.
 
-The user states what fails, an outage record or failure rates, and lists what it wants built, which the model installs whatever its benefit/cost. With Default Model Upgrades On it also generates line work, animal guards, protective devices, remote control, new ties between feeders and backup generators from the feeder's structure and its outages, the way utilities place them. For every portfolio, a set of upgrades evaluated together, it works out which customers each outage still interrupts and for how long, prices those interruptions, weights them by how often the outages happen and compares the yearly cost of outages avoided with the yearly cost of the upgrades. A greedy search then adds the generated options that pay, one at a time. The circuit upgrades, the model's proposal, are the custom user upgrades and the search's picks.
+The user states what fails, an outage record or failure rates, and lists what it wants built, which the model installs whatever its benefit/cost, with a warning for one that does not pay. With Default Model Upgrades On it also generates line work, animal guards, protective devices, remote control, new ties between feeders and backup generators from the feeder's structure and its outages, the way utilities place them. For every portfolio, a set of upgrades evaluated together, it works out which customers each outage still interrupts and for how long, prices those interruptions, weights them by how often the outages happen and compares the yearly cost of outages avoided with the yearly cost of the upgrades. A greedy search then adds the generated options that pay, one at a time. The circuit upgrades, the model's proposal, are the custom user upgrades and the search's picks.
 
 ```text
 Feeder + Customers + OutageSet + custom user and default model UpgradeSets
@@ -182,7 +182,7 @@ The damage function's 5-minute price stands for the interruption and the rest fo
 
 #### Custom User Upgrades
 
-The file lists what the utility wants built, which the model installs exactly as the rows ask whatever its benefit/cost. The default is `input_customUserUpgrades.csv`, a $6,300 trim of the six spans from bus3030 to bus3053 and a $40,000 recloser on l_3030_3035, on iowa240's feeder 3.
+The file lists what the utility wants built, which the model installs exactly as the rows ask whatever its benefit/cost. A custom user upgrade whose benefit/cost as it goes in is under the Benefit/Cost Floor gets a warning with what it saves and costs a year. The default is `input_customUserUpgrades.csv`, a $6,300 trim of the six spans from bus3030 to bus3053 and a $40,000 recloser on l_3030_3035, on iowa240's feeder 3.
 
 | column | meaning |
 | --- | --- |
