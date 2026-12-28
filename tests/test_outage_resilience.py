@@ -468,7 +468,8 @@ def _testInputs():
 
 def _testCallerInputs(workDir):
     ''' The inputs for a program that runs the model (CALLER_INPUTS): their defaults, the names they make (Names), the sections,
-	the dollar switch, the errors, their hidden fields in the form and the caller's log file. '''
+	the dollar switch, the errors, their hidden fields in the form, the inputs that a run no longer has and the calling program's
+	own logs, which the page alone knows (_callerLogs). '''
     defaults = model.defaultInputs()
     assert {key: defaults[key] for key in model.CALLER_INPUTS} == model.CALLER_INPUTS and not set(model.CALLER_INPUTS) & set(model.INPUT_BY_KEY)
     # A blank or a missing input takes its default, as a form of an older study posts them.
@@ -493,12 +494,22 @@ def _testCallerInputs(workDir):
     page = model.template.render(allInputDataDict={**defaults, 'islandName': '<"micro">'}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
     fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page))
     assert {key: html.unescape(value) for key, value in fields.items()} == {**model.CALLER_INPUTS, 'islandName': '<"micro">'}
-    # The caller's log entries, each under the caller's name.
-    path = _written(workDir / 'input_callerLog.csv', 'text,log\n"Line 12, left out.",warning\nREopt gives the hours.,note\nLine 13.,warning\n')
-    assert model.readCallerLog(path, 'MicrogridUP') == {'warning': ['MicrogridUP: Line 12, left out.', 'MicrogridUP: Line 13.'], 'note': ['MicrogridUP: REopt gives the hours.']}
-    assert model.readCallerLog(None) == {'warning': [], 'note': []} and model.readCallerLog(path)['note'] == ['Calling program: REopt gives the hours.']
-    for row in ('error,A text.', 'note,'):
-        _raises('Caller log file input_callerLog.csv, line 2: log must be warning or note and text must not be blank.', model.readCallerLog, _written(path, 'log,text\n' + row + '\n'))
+    # The inputs of a study from before the caller had logs of its own change nothing, neither its run nor its page, and the form
+    # no longer posts them.
+    older = {**defaults, 'callerName': 'MicrogridUP', 'callerLogDataFileName': 'input_callerLog.csv'}
+    assert model.readInputs(older) == model.readInputs(defaults) and model.pageSettings(older) == model.pageSettings(defaults) and not {'callerName', 'callerLogDataFileName'} & set(defaults)
+    page = model.template.render(allInputDataDict=older, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
+    assert dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page)) == model.CALLER_INPUTS
+    # The program's logs by their addresses as the page sees them, each link's text its file's base name.
+    logs = {'name': 'MicrogridUP', 'warningCount': 2, 'warnings': 'microgridUP_resilience_warnings.csv', 'workflow': '../a%20run/work%26flow.csv?v=1'}
+    assert model._callerLogs(logs) == {'name': 'MicrogridUP', 'warningCount': 2, 'warnings': {'address': 'microgridUP_resilience_warnings.csv', 'file': 'microgridUP_resilience_warnings.csv'},
+        'workflow': {'address': '../a%20run/work%26flow.csv?v=1', 'file': 'work&flow.csv'}}
+    assert model._callerLogs({'name': ' Micro  gridUP ', 'warningCount': 0, 'warnings': None}) == {'name': 'Micro gridUP', 'warningCount': 0, 'warnings': None, 'workflow': None}
+    for changes, words in (({'name': ' '}, 'callerLogs needs a name, the name of the calling program.'), ({'name': None}, 'callerLogs needs a name'),
+            *(({'warningCount': count}, 'The warningCount of callerLogs must be a whole number of 0 or more; got ' + repr(count) + '.') for count in (-1, 2.0, '2', True, None)),
+            ({'warnings': None}, 'callerLogs counts 2 warnings of MicrogridUP and has no address of the file that holds them, warnings.'), ({'warningCount': 1, 'warnings': ''}, 'callerLogs counts 1 warning of MicrogridUP'),
+            ({'warningCount': 0}, 'callerLogs has the address of a warnings file of MicrogridUP, microgridUP_resilience_warnings.csv, and counts 0 warnings.')):
+        _raises(words, model._callerLogs, {**logs, **changes})
 
 
 def _testHelpers():
@@ -5338,9 +5349,9 @@ def _record(name):
 
 def _logged(loc):
     ''' The warnings log a run wrote in loc (WARNINGS_LOG_FILE), a DataFrame of its one column warning, a row per warning in
-	the order the run made them. It is an error when the file has any other column. '''
+	the order the run made them, which is as many as the run counts. It is an error when the file has any other column. '''
     log = pd.read_csv(Path(loc, model.WARNINGS_LOG_FILE), dtype=str, keep_default_na=False)
-    assert list(log.columns) == ['warning'], list(log.columns)
+    assert list(log.columns) == ['warning'] and len(log) == json.loads(Path(loc, 'allOutputData.json').read_text())['loggedWarnings'], list(log.columns)
     return log
 
 
@@ -5681,7 +5692,8 @@ def _testDefaultModelUpgradeRuns():
     assert not any(n.startswith('The column "Up-front cost at') for n in notes['avoidedCosts']) and notes['billOfMaterials'][1] == ('The column "Up-front cost at 7% discount rate over lifespan / yr" '
         'spreads an upgrade\'s up-front cost over its lifespan like loan payments at the 7% discount rate. For example, a $40,000 recloser with a 30-year lifespan costs $3,223 a year. The '
         'Annual cost column is this cost plus the maintenance, and a generator\'s fuel is a row of its own.')
-    assert notes['reliability'][0].endswith('counts in MAIFI_E, once for each outage however many times a device recloses.') and notes['reliability'][1] == model.ONE_CUSTOMER_NOTE
+    assert notes['reliability'][0].endswith('An interruption longer than 5 minutes (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI, CAIDI and ASAI. A shorter one is momentary and counts once '
+        'in MAIFI_E, however many times a device recloses in it. SAIDI and CAIDI are in minutes, and SAIFI and MAIFI_E in interruptions per customer.') and notes['reliability'][1] == model.ONE_CUSTOMER_NOTE
     # The run's settings, the record's length from its dates (the calendar years 2023 to 2025, 3) and the default costs file.
     assert outData['settings']['budget'] is None and outData['settings']['candidates'] == 0
     assert outData['settings']['recordYears'] == 3 and any('13 outages over 3 years of record (the calendar years 2023 to 2025, January 1 to December 31; the outages themselves span 2.71 years' in line for line in outMethods)
@@ -5953,6 +5965,8 @@ def _testDefaultModelUpgradeRuns():
     assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month with a recorded outage has a bar for the existing circuit and, when circuit upgrades '
         'are proposed, one at its right for the upgraded circuit. A bar stacks the customer outage time of the month\'s outages of each cause')
     assert 'An outage\'s time on the upgraded circuit is its customer outage time when it happens there times how often it still happens' in notes['timeline'][0]
+    assert notes['timeline'][0].endswith('A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. existing_vs_upgraded_customer_outage_time_by_month.csv counts '
+        'those too, each interruption in the month it starts.')
     assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('The outages by cause and by failed component type (of each outage\'s first component)')
     assert notes['statistics'][0].endswith('on the existing circuit and, when circuit upgrades are proposed, beside it on the upgraded circuit. An outage is counted on a circuit when it happens there, and a '
         'cause or component type with no outage on a circuit reads 0 there.')
@@ -7189,6 +7203,17 @@ def _testIslands(workDir):
     # each. The load is out while it lasts, credited to it, and comes back a takeover after it.
     bridged = run([('1', main, day, 100), ('2', mid, '2023-03-05 12:00', 60), ('3', main, '2023-03-05 12:20', 200)], hours=nine)
     assert _stretchesOf(bridged, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 89.83, 'fed'), ('2', 90.0, 60.17, 'out'), ('2', 150.17, 159.83, 'fed')], _stretchesOf(bridged, 'load_soft')
+    # The hours run on through an outage inside the island. One that ends within the two hours leaves the rest of them, and one that
+    # ends just as they do leaves none, so the interruption goes on as one.
+    during = run([('1', main, day, 300), ('2', mid, '2023-03-05 11:00', 30)])
+    assert _stretchesOf(during, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 29.83, 'fed'), ('2', 30.0, 30.17, 'out'), ('2', 60.17, 59.83, 'fed'), ('1', 120.0, 180.0, 'ranOut')], _stretchesOf(during, 'load_soft')
+    until = run([('1', main, day, 300), ('2', mid, '2023-03-05 11:30', 60)])
+    assert _stretchesOf(until, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 59.83, 'fed'), ('2', 60.0, 240.0, 'out')], _stretchesOf(until, 'load_soft')
+    # A load that two overlapping outages put out has one interruption, in the first of them, and one for each of two that touch.
+    def existing(outages):
+        evaluator = _islandEvaluator(outages, workDir)[0]
+        return _stretchesOf(evaluator.details(evaluator.existingResult()), 'load_soft')
+    assert existing([('1', main, day, 60), ('2', main, '2023-03-05 11:00', 60)]) == [('1', 0.0, 90.0, 'out')] and existing([('1', main, day, 60), ('2', main, '2023-03-05 11:30', 60)]) == [('1', 0.0, 60.0, 'out'), ('2', 60.0, 60.0, 'out')]
     # A load with a generator of its own too is carried by either, here by the generator once the island's hours are over, and
     # through a fault inside the island.
     evaluator, _, islands = _islandEvaluator([('1', main, day, 300), ('2', mid, '2023-04-05 10:30', 60)], workDir)
@@ -7233,6 +7258,10 @@ def _testRecordResults(workDir):
     # The months count every interruption in the month it starts, the momentary ones included.
     assert [r['month'] for r in tables['months']] == ['2023-12', '2024-01', '2024-05']
     assert [round(r['existing'], 4) for r in tables['months']] == [720, 0, round(4 * 200 / 60 + 120, 4)] and [round(r['upgraded'], 4) for r in tables['months']] == [round(540 + 1 / 6, 4), 60, round(4 * 200 / 60 + 120, 4)]
+    # The outage timeline has an outage's time in the month the outage starts, the last hour of outage 1 with the rest in December,
+    # and leaves momentary interruptions out, the takeover and all of outage 2.
+    timeline = model.statistics(evaluator.outages, evaluator.existingResult(), result)
+    assert timeline['months'][0] == '2023-12' and timeline['months'][-1] == '2024-05' and [timeline[circuit]['timeline']['equipment'][k] for circuit in ('existing', 'upgraded') for k in (0, 1, -1)] == [720, None, 120, 600, None, 120]
     # Each outage's loads, their count, their minutes and the ones the island carries.
     one, two, three = tables['outages']
     assert one['components'] == ['l_main'] and (one['start'], one['end']) == ('2023-12-31 23:00:00', '2024-01-01 02:00:00')
@@ -7543,6 +7572,8 @@ def _testIslandRuns():
     rates = _run(ratesLoc, {**settings, 'outageSource': 'rates'}, cleared=('customers', 'customUserUpgrades'))
     assert rates['recordResults'] is None and rates['reliabilityMetrics']['upgraded']['saidi'] < rates['reliabilityMetrics']['existing']['saidi'] and len(rates['islandLoads']) == 101
     assert not Path(ratesLoc, model.RECORD_YEARS_FILE).exists() and Path(ratesLoc, model.ISLAND_LOADS_FILE).exists()
+    # Failure rates give no times, so nothing overlaps or touches, and the workflow says so and no more.
+    assert 'Overlapping outages: none.' in _methods(ratesLoc) and not any('the hours run on' in line for line in _methods(ratesLoc)) and any('the hours run on' in line for line in methods)
     # They have the metrics by load group in an average year.
     assert len(rates['reliabilityGroups']) == 5 and all(g['years'] == [] for g in rates['reliabilityGroups']) and set(pd.read_csv(Path(ratesLoc, model.LOAD_GROUPS_FILE))['year']) == {'all'}
     _groupsAddUp(rates['reliabilityGroups'], None, 1)
@@ -7554,23 +7585,23 @@ def _testIslandRuns():
 
 # The inputs a program such as MicrogridUP gives to show the page as its own.
 CALLER = {'existingCircuitName': 'Without microgrid', 'upgradedCircuitName': 'Microgrid', 'existingCircuitPhrase': 'the circuit without the microgrids',
-    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off', 'callerName': 'MicrogridUP'}
+    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off'}
 
 
 def _testCallerRun():
     ''' The seventh set of full model runs, a run as a calling program makes it, iowa240 with two islands and the 13-outage
-	record, against the same run with the model's own names. Its names, sections, dollar switch and log entries show in the page
-	and the logs alone, and the results stay as they are but for the texts. '''
+	record, against the same run with the model's own names. Its names, sections and dollar switch show in the page and the logs
+	alone, and the results stay as they are but for the texts. '''
     files, critical = _exampleIslands(feeder())
     settings = {'defaultModelUpgrades': 'off', 'islandLoadShedding': 'on', 'momentaryMinutes': str(200 / 60)}
     ownLoc = _prepared(' with its own names', {**_record(model.TEST_OUTAGES), **files})
     own = _run(ownLoc, settings, cleared=('customers', 'customUserUpgrades'))
-    loc = _prepared(' for a caller', {**_record(model.TEST_OUTAGES), **files, model.CALLER_INPUTS['callerLogDataFileName']: 'log,text\nwarning,Line 9 is left out.\nnote,The hours are REopt\'s.\nwarning,<b>Bold</b>.\n'})
-    data = _run(loc, {**settings, **CALLER}, cleared=('customers', 'customUserUpgrades'))
-    # The caller's entries follow the model's own in the two logs, and the page's line counts its warnings.
+    # A study from before the caller had logs of its own still names itself and its file of log entries, which the run leaves alone.
+    loc = _prepared(' for a caller', {**_record(model.TEST_OUTAGES), **files, 'input_callerLog.csv': 'log,text\nwarning,Line 9 is left out.\nnote,The hours are REopt\'s.\n'})
+    data = _run(loc, {**settings, **CALLER, 'callerName': 'MicrogridUP', 'callerLogDataFileName': 'input_callerLog.csv'}, cleared=('customers', 'customUserUpgrades'))
+    # The two logs hold the model's own entries alone, as many as with the model's own names.
     warnings, methods = _logged(loc)['warning'].tolist(), _methods(loc)
-    assert warnings[-2:] == ['MicrogridUP: Line 9 is left out.', 'MicrogridUP: <b>Bold</b>.'] and len(warnings) == data['loggedWarnings'] == own['loggedWarnings'] + 2 and methods[-1] == 'MicrogridUP: The hours are REopt\'s.'
-    assert len(_methods(ownLoc)) == len(methods) - 1 and not any('MicrogridUP' in line for line in _methods(ownLoc) + _logged(ownLoc)['warning'].tolist())
+    assert len(warnings) == data['loggedWarnings'] == own['loggedWarnings'] and len(methods) == len(_methods(ownLoc)) and not any('MicrogridUP' in line or 'Line 9' in line or 'REopt' in line for line in methods + warnings)
     # Neither log has a name of the model's own but in the names of the inputs and of the upgraded circuit file.
     ownNames = re.compile(r'(?i)(existing|upgraded) circuit(?! file)|\bislands?\b(?! (load shedding|survival|file))')
     left = [(line, found.group()) for line in methods + warnings for found in [ownNames.search(line)] if found]
@@ -7578,7 +7609,7 @@ def _testCallerRun():
     assert any(line.startswith('Microgrids: 2 from input_islands.csv') and 'Island Load Shedding is On, so a microgrid carries' in line for line in methods)
     assert any('On the Microgrid tab each load has a weighted time, its time out when the outage happens on the circuit with the microgrids' in line for line in methods)
     # The numbers and the files are those of the run with the model's own names, but for the names of the options and the map's words.
-    drop = ('fileNames', 'loggedWarnings', 'mapHtml')
+    drop = ('fileNames', 'mapHtml')
     texts = lambda ob: re.sub(r'\ba microgrid', 'an island', json.dumps(ob).lower()).replace('microgrid', 'island')
     assert {k: texts(v) for k, v in data.items() if k not in drop} == {k: texts(v) for k, v in own.items() if k not in drop}, [k for k in own if k not in drop and texts(data[k]) != texts(own[k])]
     # The outages' file has the run's words in its explanations alone.
@@ -7645,6 +7676,17 @@ def _testCallerRun():
     text = model.writeStandalonePage(loc, elsewhere, plotlySource='../plotly.js').read_text()
     assert f'var FILES_BASE = "../admin/{Path(loc).name.replace(" ", "%20")}/";' in text and '<script type="text/javascript" src="../plotly.js"></script>' in text and 'plotly.js v2.35.3' not in text
     assert 'var FILES_BASE = "/data/run/";' in model.writeStandalonePage(loc, elsewhere, linkBase='/data/run').read_text()
+    # The line at the top names the model's two logs, and a page given the caller's own logs has them for its second line, escaped. The
+    # model's own page and a page without them have the model's line alone. A wrong callerLogs leaves the page as it is.
+    logs = {'name': '</script><b>MGU', 'warningCount': 2, 'warnings': 'pages/warnings.csv', 'workflow': 'pages/workflow.csv'}
+    callerData = lambda text: [json.loads(found) for found in re.findall(r'var callerLogs = (.*);', text)]
+    assert callerData(ownPage) == callerData(page) == callerData(text) == [] and all("logsText('outageResilience', out['loggedWarnings'], fileLink('outageResilience_log_warnings.csv'), fileLink('outageResilience_log_workflow.csv'))" in t
+        for t in (ownPage, page, text)) and (model.WARNINGS_LOG_FILE, model.METHODS_LOG_FILE) == ('outageResilience_log_warnings.csv', 'outageResilience_log_workflow.csv')
+    text = model.writeStandalonePage(loc, elsewhere, callerLogs=logs).read_text()
+    assert callerData(text) == [{'name': '</script><b>MGU', 'warningCount': 2, 'warnings': {'address': 'pages/warnings.csv', 'file': 'warnings.csv'}, 'workflow': {'address': 'pages/workflow.csv', 'file': 'workflow.csv'}}]
+    assert '</script><b>MGU' not in text
+    _raises('callerLogs has the address of a warnings file', model.writeStandalonePage, loc, elsewhere, callerLogs={**logs, 'warningCount': 0})
+    assert elsewhere.read_text() == text
     # A page without a map leaves the map page out, and input and files never show in a page of its own.
     inputs = _runInputs(loc)
     Path(loc, 'allInputData.json').write_text(json.dumps({**inputs, 'shownSections': 'input files npv'}))
@@ -7654,6 +7696,36 @@ def _testCallerRun():
     _raises('has no results to write a page of. Run the model first.', model.writeStandalonePage, loc)
     for name in (loc, ownLoc):
         shutil.rmtree(name, ignore_errors=True)
+
+
+def _testLogFiles(workDir):
+    ''' The two logs of a run, on the small circuit with a recloser of its own at its head and no generation. A run with a warning
+	writes the warnings log, the next one in the same folder without any takes it away, and the workflow log is always there. '''
+    recloser = {'!CMD': 'new', 'object': 'recloser.r_main', 'monitoredobj': 'line.l_main', 'monitoredterm': '1', 'phasetrip': '100', 'groundtrip': '100', 'phasefast': 'a', 'phasedelayed': 'd', 'groundfast': 'a',
+        'grounddelayed': 'd'}
+    tree = [ob for ob in copy.deepcopy(SMALL_TREE) if not ob['object'].startswith('generator.')] + [recloser]
+    header, first = ','.join(model.OUTAGE_COLUMNS) + '\n', '1,equipment,2021-03-05 10:30,2021-03-05 15:30,l_main,overhead_line\n2,equipment,2023-03-05 10:30,2023-03-05 15:30,l_in,overhead_line\n'
+    loc = _prepared(' with and without warnings', {model.DEFAULT_OUTAGES: header + first + '3,equipment,2023-03-05 12:30,2023-03-05 16:30,sw_deep,switch\n', model.DEFAULT_ISLANDS: SMALL_ISLANDS,
+        model.DEFAULT_ISLAND_HOURS: _islandHours(['MG', 'Deep'])})
+    os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+    dss = workDir / 'logs.dss'
+    dssConvert.treeToDss([{'!CMD': 'clear'}] + tree + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}]
+        + [{'!CMD': 'setbusxy', 'bus': bus, 'x': str(-93.6 + i / 1000), 'y': '42.0'} for i, bus in enumerate(('src', 'b1', 'b2', 'b3', 'b4'))], str(dss))
+    dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+    run = lambda: _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    overlapLine = lambda: next(line for line in _methods(loc) if line.startswith('Overlapping outages: '))
+    data = run()
+    # The two outages at one time are one group, on both circuits a warning each.
+    assert data['loggedWarnings'] == 2 and all('Outages 2 and 3 overlap in time' in w for w in _logged(loc)['warning']) and model.WARNINGS_LOG_FILE in data['fileNames']
+    assert overlapLine() == ('Overlapping outages: 1 group, each evaluated as one outage. Where the outages of a group put a load out at overlapping times, that is one interruption, which counts once, in the outage that cut the load off first. '
+        'Outages that are not in one group count apart, even when one starts just as another ends, so a load that both put out has two interruptions.')
+    assert any('While an overlapping outage inside the island keeps its loads out, the hours run on.' in line and 'They are out for 10 seconds, a momentary interruption, as with a generator' in line for line in _methods(loc))
+    Path(loc, model.DEFAULT_OUTAGES).write_text(header + first)
+    data = run()
+    assert data['loggedWarnings'] == 0 and not Path(loc, model.WARNINGS_LOG_FILE).exists() and model.WARNINGS_LOG_FILE not in data['fileNames'] and model.METHODS_LOG_FILE in data['fileNames']
+    assert overlapLine() == 'Overlapping outages: none. Outages count apart, even when one starts just as another ends, so a load that both put out has two interruptions.'
+    assert 'logsText(' in __neoMetaModel__.renderTemplate(loc) and model.writeStandalonePage(loc).is_file()
+    shutil.rmtree(loc, ignore_errors=True)
 
 
 def _testIslandGeneration(workDir):
@@ -7986,6 +8058,9 @@ class ModelRunTests(unittest.TestCase):
 
     def test_caller_run(self):
         _testCallerRun()
+
+    def test_log_files(self):
+        _testLogFiles(workDir())
 
     def test_island_generation(self):
         _testIslandGeneration(workDir())

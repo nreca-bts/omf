@@ -345,7 +345,8 @@
 	{% if modelStatus == 'finished' %}
 	<div id="output">
 		<!-- The line at the top, in a card with no heading, gives the count of the run's warnings and links to the two logs, which
-		     hold every warning of the run and how its results were computed. Then come the main sections (the circuit upgrades'
+		     hold every warning of the run and how its results were computed. A page a calling program wrote with logs of its own
+		     (writeStandalonePage) has a second line for them. Then come the main sections (the circuit upgrades'
 		     NPV, the annual outage costs, the annual cost reduction by upgrade, the three maps with the reliability metrics, the
 		     outage timeline, the outage log and the new backup generators after the restoration times map, and the bill of
 		     materials), and
@@ -710,10 +711,19 @@
 			function fileLink(name) { return '<a href="' + escapeHtml(FILES_BASE + name) + '">' + escapeHtml(name) + '</a>'; }
 			{% if 'logs' in shown %}
 			// The line at the top gives the count of the run's warnings, every one of them a row of the warnings log, and where the
-			// methods log is, each file's name a link to it, and a run with no warnings links the methods log alone.
-			var warningCount = out['loggedWarnings'];
-			document.getElementById('logsLine').innerHTML = 'This run has ' + (warningCount === 0 ? 'no warnings.' : num(warningCount, 0) + (warningCount === 1 ? ' warning, which is in ' :
-				' warnings, which are in ') + fileLink('log_warnings.csv') + '.') + ' How the results were computed is in ' + fileLink('log_how_results_were_computed.csv') + '.';
+			// workflow log is, each file's name a link to it, and a run with no warnings links the workflow log alone. A calling
+			// program's own logs (writeStandalonePage's callerLogs) have the same line under it, their links to the addresses given.
+			function logsText(name, count, warningsLink, workflowLink) {
+				return '<div><b>' + escapeHtml(name) + ':</b> ' + (count === 0 ? 'no warnings.' : num(count, 0) + (count === 1 ? ' warning' : ' warnings') + ', in ' + warningsLink + '.') +
+					(workflowLink ? ' Its workflow is in ' + workflowLink + '.' : '') + '</div>';
+			}
+			var logsLines = logsText('outageResilience', out['loggedWarnings'], fileLink('outageResilience_log_warnings.csv'), fileLink('outageResilience_log_workflow.csv'));
+			{% if standalone and standalone.callerLogs %}
+			var callerLogs = {{ standalone.callerLogs | tojson }};
+			function callerLink(log) { return log ? '<a href="' + escapeHtml(log.address) + '">' + escapeHtml(log.file) + '</a>' : ''; }
+			logsLines += logsText(callerLogs.name, callerLogs.warningCount, callerLink(callerLogs.warnings), callerLink(callerLogs.workflow));
+			{% endif %}
+			document.getElementById('logsLine').innerHTML = logsLines;
 			{% endif %}
 			// The reported results, the existing circuit and then the upgraded circuit when there are circuit upgrades, and by name. The basis is the
 			// customers' cost of outages (the damage functions), and the utility's avoided cost (lost margin, repair and restoration

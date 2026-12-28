@@ -108,15 +108,15 @@ Existing circuit with the zones of the circuit as uploaded and Upgraded circuit 
 map's own search and zooms the map to them. Bill of materials holds a pie of the up-front costs by type of upgrade (upfrontBreakdown,
 upgradeType) and under it the table of every part of the circuit upgrades, whose Total row adds up their costs.
 Every other zone the tables name is one of the upgraded circuit. Every result is also written to the run's CSV files,
-every warning of the run to log_warnings.csv, every method choice of the run to log_how_results_were_computed.csv and
-after them the notes on the page's charts and tables (methodsNotes, noteLines), and the greedy search's every trial to
-log_greedy_upgrades_search.csv (its first step is every generated option on top of the custom user upgrades, with a
+every warning of the run to outageResilience_log_warnings.csv, which a run without any does not write, every method choice of the
+run to outageResilience_log_workflow.csv and after them the notes on the page's charts and tables (methodsNotes, noteLines), and the
+greedy search's every trial to log_greedy_upgrades_search.csv (its first step is every generated option on top of the custom user upgrades, with a
 Budget the trials of the custom user upgrades come before it at step 0, and its removal pass's trials follow the search's
 rounds).
 
 A program that runs this model and shows its page as its own sets the names of the circuits and of an island, the sections
-to show, whether dollar figures show and log entries of its own by inputs that have no field in the form (CALLER_INPUTS,
-Names, readCallerLog), and writes the page into one file of its own with writeStandalonePage.
+to show and whether dollar figures show by inputs that have no field in the form (CALLER_INPUTS, Names), and writes the page
+into one file of its own with writeStandalonePage, which can link the program's own logs beside the model's two.
 
 Usage:
 	python -m omf.models.outageResilience                # run _tests(), the default model's run with its page before and after
@@ -325,10 +325,8 @@ INPUT_BY_KEY = {entry['key']: entry for entry in INPUTS}
 #   existingCircuitPhrase and upgradedCircuitPhrase the circuits' names inside a sentence (Names).
 # - shownSections lists the page's sections to show (PAGE_SECTIONS), separated by spaces or commas, or is "all".
 # - showDollars is "on" or "off", which leaves every dollar figure out of the sections shown.
-# - callerLogDataFileName names the file of the caller's own log entries (readCallerLog), which a run may go without, and
-#   callerName the caller, which marks its entries in the logs.
 CALLER_INPUTS = {'existingCircuitName': 'Existing circuit', 'upgradedCircuitName': 'Upgraded circuit', 'existingCircuitPhrase': '', 'upgradedCircuitPhrase': '', 'islandName': 'island',
-	'shownSections': 'all', 'showDollars': 'on', 'callerName': '', 'callerLogDataFileName': 'input_callerLog.csv'}
+	'shownSections': 'all', 'showDollars': 'on'}
 # The page's sections in its order, input being the form with omf's run controls, logs the line that counts the warnings and
 # links to the logs, and files omf's list of the run's files.
 PAGE_SECTIONS = ('input', 'logs', 'npv', 'annualCosts', 'costReductions', 'equipment', 'restoration', 'reliability', 'timeline', 'outageLog', 'generators', 'zones', 'billOfMaterials', 'files')
@@ -449,15 +447,12 @@ def readInputs(inputDict, modelDir=None):
 		else:
 			values[key] = raw
 	values['shown'] = {entry['key']: _shown(entry, inputDict) for entry in INPUTS}
-	# The caller's inputs (CALLER_INPUTS), a log file it did not write being none.
-	values.update({key: _callerInput(inputDict, key) for key in CALLER_INPUTS if key != 'callerLogDataFileName'})
+	# The caller's inputs (CALLER_INPUTS).
+	values.update({key: _callerInput(inputDict, key) for key in CALLER_INPUTS})
 	shownSections(values['shownSections'])
 	values['showDollars'] = values['showDollars'].lower()
 	if values['showDollars'] not in ('on', 'off'):
 		raise Exception(f'showDollars must be one of on, off; got "{values["showDollars"]}".')
-	if modelDir is not None:
-		name = _callerInput(inputDict, 'callerLogDataFileName')
-		values['callerLogDataFileName'] = name if __neoMetaModel__.inputPath(modelDir, {'file': name}, 'file') is not None else None
 	return values
 
 def _formHtml():
@@ -513,7 +508,27 @@ def _buildTemplate():
 
 template = _buildTemplate()
 
-def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None):
+def _callerLogs(logs):
+	''' The calling program's own logs (writeStandalonePage's callerLogs) as the page's line at the top reads them, {name,
+	warningCount, warnings, workflow}, each file as {address, file}, its address and its base name, which is the link's text, and
+	None for a file the program does not have. A blank name, a count that is not a whole number of 0 or more, warnings without the
+	address of their file and the address of a warnings file without a warning are errors. '''
+	name, count = ' '.join(str(logs.get('name') or '').split()), logs.get('warningCount')
+	if not name:
+		raise Exception('callerLogs needs a name, the name of the calling program.')
+	if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+		raise Exception(f'The warningCount of callerLogs must be a whole number of 0 or more; got {count!r}.')
+	files = {}
+	for key in ('warnings', 'workflow'):
+		address = str(logs.get(key) or '').strip()
+		files[key] = {'address': address, 'file': urllib.parse.unquote(urllib.parse.urlsplit(address).path).rsplit('/', 1)[-1] or address} if address else None
+	if count and files['warnings'] is None:
+		raise Exception(f'callerLogs counts {count:,} warning{"s" if count > 1 else ""} of {name} and has no address of the file that holds them, warnings.')
+	if not count and files['warnings'] is not None:
+		raise Exception(f'callerLogs has the address of a warnings file of {name}, {files["warnings"]["address"]}, and counts 0 warnings. Leave warnings out without a warning.')
+	return {'name': name, 'warningCount': count, **files}
+
+def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, callerLogs=None):
 	''' Write a finished run's page into one HTML file that works from any web server, or opened from disk, and inside an iframe,
 	and return its path. It is the model's own page, outageResilience.html, with the sections, names and dollar switch of the
 	run's inputs (CALLER_INPUTS) and without the parts omf draws, its header, the form with the run controls (the section
@@ -523,9 +538,14 @@ def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None):
 	  way from the file's folder to modelDir on disk, blank when the file is in modelDir, so the file and modelDir must be
 	  served as they lie on disk. Give it when they are served in other places.
 	- plotlySource is the address of a plotly.js file for the page to load, as the page sees it, in place of the copy
-	  (about 4.6 MB) that the file holds by default. It should be the version the model's page uses, 2.35.3. '''
+	  (about 4.6 MB) that the file holds by default. It should be the version the model's page uses, 2.35.3.
+	- callerLogs, for a program that runs the model, are its own logs, which the page's line at the top counts and links in a
+	  second line under the model's. They are a dict of name, the program's name, warningCount, how many warnings it has, and
+	  the addresses of its files as the page sees them, warnings, given when there is a warning and only then, and workflow,
+	  each left out or None for a file it does not have (_callerLogs). The run knows nothing of them. '''
 	modelDir = Path(modelDir)
 	path = Path(path) if path is not None else modelDir / 'standalone_page.html'
+	callerLogs = _callerLogs(callerLogs) if callerLogs is not None else None
 	if not (modelDir / 'allOutputData.json').is_file():
 		raise Exception(f'{modelDir} has no results to write a page of. Run the model first.')
 	inputs, outputs = (json.loads((modelDir / name).read_text(encoding='utf-8')) for name in ('allInputData.json', 'allOutputData.json'))
@@ -538,7 +558,7 @@ def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None):
 	if not {'equipment', 'restoration', 'zones'} & set(sections):
 		outputs.pop('mapHtml', None)
 	text = template.render(allInputDataDict=inputs, allOutputDataDict=outputs, modelStatus='finished', standalone={'sections': sections, 'linkBase': linkBase, 'style': static('css/omf.css'),
-		'plotly': None if plotlySource else static('vendor/plotly/plotly-2.35.3.min.js'), 'plotlySource': plotlySource})
+		'plotly': None if plotlySource else static('vendor/plotly/plotly-2.35.3.min.js'), 'plotlySource': plotlySource, 'callerLogs': callerLogs})
 	path.write_text(text, encoding='utf-8')
 	return path
 
@@ -1047,19 +1067,18 @@ OUTAGE_FILE_COLUMNS = ('outage_id', 'cause', 'start', 'end', 'duration_seconds',
 LOAD_GROUPS_FILE = 'existing_vs_upgraded_indices_by_load_group.csv'
 RELIABILITY_KEYS = ('saidi', 'saifi', 'caidi', 'maifi', 'asai', 'unserved_kwh')
 # The methods log holds how the results were computed, every method choice of the run and then the notes on the page's
-# charts and tables (noteLines), a row each in its one column METHODS_LOG_COLUMN as plain text.
-METHODS_LOG_FILE = 'log_how_results_were_computed.csv'
-METHODS_LOG_COLUMN = 'how_results_were_computed'
+# charts and tables (noteLines), a row each in its one column METHODS_LOG_COLUMN as plain text. It and the warnings log carry
+# the model's name, since a program that runs the model links them beside its own (writeStandalonePage).
+METHODS_LOG_FILE = 'outageResilience_log_workflow.csv'
+METHODS_LOG_COLUMN = 'workflow'
 # The greedy search's log, every option of every step, step 1 being every option on top of the custom user upgrades, and
 # with a Budget the trials of the custom user upgrades before them, at step 0.
 GREEDY_LOG_FILE = 'log_greedy_upgrades_search.csv'
 # The circuit with every circuit upgrade that changes it, an OpenDSS file of an OpenDSS circuit (NetworkState.circuitTree).
 UPGRADED_CIRCUIT_FILE = 'upgraded_circuit.dss'
-# The warnings log, every warning of the run, a row each in the order the run made them in its one column warning.
-WARNINGS_LOG_FILE = 'log_warnings.csv'
-# The columns of the caller's file of log entries (readCallerLog), and the log each of its entries goes to.
-CALLER_LOG_COLUMNS = ('log', 'text')
-CALLER_LOGS = {'warning': WARNINGS_LOG_FILE, 'note': METHODS_LOG_FILE}
+# The warnings log, every warning of the run, a row each in the order the run made them in its one column warning. A run
+# without a warning does not write it.
+WARNINGS_LOG_FILE = 'outageResilience_log_warnings.csv'
 # The warning on the device sites the protection checks skipped for a rating names the first this many, as METHODS_LOG_FILE
 # names the first ten sites the checks skipped in the first menu (ratingWarnings).
 RATING_WARNING_SITES = 10
@@ -10258,19 +10277,6 @@ def outageLoads(feeder, result, outageId):
 		(carried if load in inIsland and fedMinutes > 0 and minutes <= takeover + 1e-6 else out).append(feeder.label(load))
 	return sorted(out, key=_naturalKey), sorted(carried, key=_naturalKey)
 
-def readCallerLog(path, caller=''):
-	''' The log entries of the program that runs the model (CALLER_INPUTS), from its file with the columns CALLER_LOG_COLUMNS,
-	log being warning or note (CALLER_LOGS) and text one entry, as {'warning': [text, ...], 'note': [text, ...]}, none without
-	the file (path None). Each text opens with the caller's name, "MicrogridUP: ", or "Calling program: " without one. Another
-	log and a blank text are errors. '''
-	entries = {log: [] for log in CALLER_LOGS}
-	label = f'Caller log file {Path(path).name}' if path is not None else None
-	for row in _readCsv(path, label, CALLER_LOG_COLUMNS) if path is not None else []:
-		if row['log'] not in entries or not row['text']:
-			raise Exception(f'{label}, line {row["_line"]}: log must be {" or ".join(CALLER_LOGS)} and text must not be blank.')
-		entries[row['log']].append(f'{caller or "Calling program"}: {row["text"]}')
-	return entries
-
 def npvChart(upgradedResult, rate, years):
 	''' The NPV section's chart, what the circuit upgrades cost and save over
 	the analysis period (years), in today's dollars. Each value is a yearly amount of the upgraded circuit's Result times
@@ -10456,8 +10462,8 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'costReductionChart': costReductionChart,
 		'avoidedCosts': avoidedCosts,
 		'reliability': [f'IEEE 1366 indices a year under normal conditions, the model\'s scope. An interruption longer than {settings["momentaryMinutes"]:g} '
-			f'minute{"" if settings["momentaryMinutes"] == 1 else "s"} (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI and CAIDI. A shorter one is momentary '
-			'and counts in MAIFI_E, once for each outage however many times a device recloses.', ONE_CUSTOMER_NOTE] + (['All years is an average year of the record. A single year counts the '
+			f'minute{"" if settings["momentaryMinutes"] == 1 else "s"} (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI, CAIDI and ASAI. A shorter one is momentary '
+			'and counts once in MAIFI_E, however many times a device recloses in it. SAIDI and CAIDI are in minutes, and SAIFI and MAIFI_E in interruptions per customer.', ONE_CUSTOMER_NOTE] + (['All years is an average year of the record. A single year counts the '
 			'interruptions that start in it, and its ASAI alone counts the minutes out that fall in it, of the year\'s own minutes. An interruption that lasts into the next year counts in SAIDI, '
 			'SAIFI, CAIDI, MAIFI_E and ENS of the year it starts.'] if p['outageSource'] == 'outages' else []) + ([f'A load group\'s metrics count its own loads as the customers. The groups split the loads '
 			f'by whether they are in the critical loads file and by whether they are in {names.anIsland}, carried by it or not.'] if grouped else []),
@@ -10471,7 +10477,8 @@ def methodsNotes(p, settings, rate, options=(), noneRow=None, dropped=(), servic
 		'timeline': [f'Each month with a recorded outage has a bar for {names.theExisting} and, when circuit upgrades are proposed, one at its right for {names.theUpgraded}. A bar stacks the customer '
 			'outage time of the month\'s outages of each cause, an outage of several causes under its first component\'s cause. The times on '
 			f'{names.theExisting} are as recorded. An outage\'s time on {names.theUpgraded} is its customer outage time when it happens there times how often it still happens compared '
-			'with the record.'] if p['outageSource'] == 'outages' else [],
+			f'with the record. A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. {RECORD_MONTHS_FILE} counts those too, each interruption in the month it '
+			'starts.'] if p['outageSource'] == 'outages' else [],
 		'statistics': ['The outages by cause and by failed component type (of each outage\'s first component), with their customer outage time and their customers\' cost a '
 			f'year, on {names.theExisting} and, when circuit upgrades are proposed, beside it on {names.theUpgraded}. An outage is counted on a circuit when it happens there, and a '
 			'cause or component type with no outage on a circuit reads 0 there.'],
@@ -12209,7 +12216,6 @@ def work(modelDir, inputDict):
 	candidates = readCandidates(Path(modelDir, upgradesName) if upgradesName else None, feeder, costTable, p['automatedSwitchingMinutes'], warnings)
 	# The islands and the critical loads, which most runs leave out. An island is something to evaluate too.
 	path = lambda key: Path(modelDir, p[key + 'DataFileName']) if p[key + 'DataFileName'] else None
-	callerEntries = readCallerLog(path('callerLog'), p['callerName'])
 	critical, shedding = readCriticalLoads(path('criticalLoads'), feeder), p['islandLoadShedding'] == 'on'
 	islands = readIslands(path('islands'), path('islandHours'), feeder, critical, shedding, warnings)
 	if shedding and not islands:
@@ -12279,7 +12285,7 @@ def work(modelDir, inputDict):
 		f'{CUSTOMER_CLASS_LOG_FILE}')
 	# (The loads with a generator are known once the search has chosen the generators, and the line gets their count then.)
 	customerLine = len(methods)
-	methods.append(f'Customers: one customer per load ({customers.total:,.0f}), priced by ICE Calculator 2\'s damage functions ({ICE_VERSION}, 2025 dollars x '
+	methods.append(f'Customers: one customer per load ({customers.total:,.0f}), none for a load out of service or cut off from the source, priced by ICE Calculator 2\'s damage functions ({ICE_VERSION}, 2025 dollars x '
 		f'{p["damageDollarMultiplier"]:g}; business electricity price ${p["electricityPricePerKwh"]:g}/kWh) for their class. Classes: {classes}; a three-phase load is other_business and a '
 		f'one- or two-phase load residential{fromFile}')
 	# Outages.
@@ -12302,7 +12308,13 @@ def work(modelDir, inputDict):
 		methods.append(f'Outages: {p["failureRatesDataFileName"]}, failure rates that make {len(outages) - len(conditional)} outages of {sum(1 for _ in {x for e in outages for x in e.elements})} components, '
 			f'{outages.perYear():.3g} a year' + (f', plus {len(conditional)} underground failures of overhead spans that happen only once a span is undergrounded.' if conditional else '.'))
 	overlapping = [group for group in outages.overlaps if len(group) > 1]
-	methods.append(f'Overlapping outages: {len(overlapping)} groups, each evaluated as one outage.' if overlapping else 'Overlapping outages: none.')
+	overlapMethod = 'Overlapping outages: none.' if not overlapping else (f'Overlapping outages: {len(overlapping)} group{"s" if len(overlapping) > 1 else ""}, each evaluated as one outage. Where the '
+		'outages of a group put a load out at overlapping times, that is one interruption, which counts once, in the outage that cut the load off first.')
+	# A record's outages have times, so that one can start just as another ends.
+	if p['outageSource'] == 'outages':
+		overlapMethod += (f' Outages{" that are not in one group" if overlapping else ""} count apart, even when one starts just as another ends, so a load that both put out has two '
+			'interruptions.')
+	methods.append(overlapMethod)
 	# Engine and costs.
 	settings = {'momentaryMinutes': p['momentaryMinutes']}
 	floor, fuseBlowing, manual = p['benefitCostFloor'], p['fuseCoordination'] == 'blowing', p['manualSwitchingMinutes']
@@ -12314,12 +12326,17 @@ def work(modelDir, inputDict):
 			+ '; '.join(_capital(option.description) for option in islands) + '. '
 			+ (f'Island Load Shedding is On, so {names.anIsland} carries its critical loads alone and its other loads stay out as they would without it. ' if shedding else
 			f'Island Load Shedding is Off, so {names.anIsland} carries every load of it. ')
-			+ f'{_capital(names.anIsland)} acts only for its loads an outage interrupts for longer than the Momentary Threshold. They are out for {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds, as with a generator, and '
+			+ f'{_capital(names.anIsland)} acts only for its loads an outage interrupts for longer than the Momentary Threshold. They are out for {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds, '
+			f'{"a momentary" if GENERATOR_TAKEOVER_MINUTES <= p["momentaryMinutes"] else "a sustained"} interruption, as with a generator, and '
 			f'then the {names.island} carries them from the outage\'s start for the hours {p["islandHoursDataFileName"]} gives for the hour the outage starts in (February 29 as February 28), or '
 			+ ('' if p['outageSource'] == 'outages' else f'over {SURVIVAL_STARTS} start hours spread over the year since these outages have no start time, or ')
 			+ f'until power returns. It never fails to start or while running. An outage with a failed component inside the {names.island}, a line or transformer on the load side of its boundary, gets no '
-			f'cover, and its boundary is not inside. Outages that overlap or touch and interrupt loads the {names.island} carries share the hours of the first one, and any gap between them starts '
-			f'new hours. The {names.islands} change no protection and no switching and are not in {UPGRADED_CIRCUIT_FILE}.')
+			f'cover, and its boundary is not inside. Outages outside the {names.island} that overlap or touch and interrupt loads it carries share the hours of the first one, and any gap between them starts '
+			'new hours. '
+			+ (f'While an overlapping outage inside the {names.island} keeps its loads out, the hours run on. The {names.island} carries them again {GENERATOR_TAKEOVER_MINUTES * 60:g} seconds after that '
+			'outage ends if hours are left, and otherwise their interruption goes on. '
+			if p['outageSource'] == 'outages' else '')
+			+ f'The {names.islands} change no protection and no switching and are not in {UPGRADED_CIRCUIT_FILE}.')
 	if critical:
 		methods.append(f'Critical loads: {len(critical)} from {p["criticalLoadsDataFileName"]}. They say which loads {names.anIsland} that sheds load carries and split the reliability metrics by load group, and they change no price.')
 	methods.append(f'Who loses power: {"protection zones" if p["extentMethod"] == "zones" else "downstream only"}, ' +
@@ -12710,11 +12727,14 @@ def work(modelDir, inputDict):
 	# The protection report's methods lines go after the protection line, now that no line is indexed any more.
 	methods[protectionLine:protectionLine] = protectionMethods
 	# The methods log has every method choice of the run and then the notes on the page's charts and tables in the page's
-	# order, a line a row, in one column as plain text. The caller's own notes come last, as its own warnings do in the warnings log.
-	pd.DataFrame({METHODS_LOG_COLUMN: methods + noteLines(notes, names) + callerEntries['note']}, columns=[METHODS_LOG_COLUMN]).to_csv(Path(modelDir, METHODS_LOG_FILE), index=False)
-	# The warnings log has every warning of the run, a row each in its one column.
-	warnings.extend(callerEntries['warning'])
-	pd.DataFrame({'warning': [str(w) for w in warnings]}, columns=['warning']).to_csv(Path(modelDir, WARNINGS_LOG_FILE), index=False)
+	# order, a line a row, in one column as plain text.
+	pd.DataFrame({METHODS_LOG_COLUMN: methods + noteLines(notes, names)}, columns=[METHODS_LOG_COLUMN]).to_csv(Path(modelDir, METHODS_LOG_FILE), index=False)
+	# The warnings log has every warning of the run, a row each in its one column. A run without one has no such file, and the
+	# one an earlier run left in the model's directory goes.
+	if warnings:
+		pd.DataFrame({'warning': [str(w) for w in warnings]}, columns=['warning']).to_csv(Path(modelDir, WARNINGS_LOG_FILE), index=False)
+	else:
+		Path(modelDir, WARNINGS_LOG_FILE).unlink(missing_ok=True)
 	# The run has finished without an error, so its runtime directory (RUNTIME_DIR), which nothing reads after the run, leaves
 	# the model's directory before omf lists its files, unless KEEP_RUNTIME_FILE_DIRECTORY keeps it for debugging. A run that
 	# stops with an error does not get here and keeps it, so that a file an error names is still there.

@@ -395,7 +395,7 @@ With Off an island carries every load of it. With On it carries its critical loa
 
 ## Model Results
 
-The default run proposes six upgrades for $239,600, and the customers' cost of outages falls from $298,728 to $87,949 a year, SAIDI from 215.9 to 43.9 minutes and SAIFI from 0.688 to 0.233. The results compare the circuit upgrades with the existing circuit, the circuit as it is. A line opens them, "This run has 5 warnings, which are in log_warnings.csv. How the results were computed is in log_how_results_were_computed.csv.", with a link on each file. The page shows no notes and no warnings, which are rows of those logs. The three maps have an Existing circuit tab and an Upgraded circuit tab, the tables under them switch with the tabs, and a click on a row finds its elements on the map. Each map's layer list also has a Result overlay dropdown with the views of all three maps on both tabs, as "New equipment" or "Upgraded circuit, Outage ID 1". A pick of one of the map's own views switches the card's tab, dropdowns and table with the map, a pick of another map's view changes this map alone, and Off gives the circuit its plain colors and leaves the card as it is.
+The default run proposes six upgrades for $239,600, and the customers' cost of outages falls from $298,728 to $87,949 a year, SAIDI from 215.9 to 43.9 minutes and SAIFI from 0.688 to 0.233. The results compare the circuit upgrades with the existing circuit, the circuit as it is. A line opens them, "**outageResilience:** 5 warnings, in outageResilience_log_warnings.csv. Its workflow is in outageResilience_log_workflow.csv.", with a link on each file. The workflow is how the results were computed. A run without a warning has no warnings file, and its line reads "no warnings". The page shows no notes and no warnings, which are rows of those logs. The three maps have an Existing circuit tab and an Upgraded circuit tab, the tables under them switch with the tabs, and a click on a row finds its elements on the map. Each map's layer list also has a Result overlay dropdown with the views of all three maps on both tabs, as "New equipment" or "Upgraded circuit, Outage ID 1". A pick of one of the map's own views switches the card's tab, dropdowns and table with the map, a pick of another map's view changes this map alone, and Off gives the circuit its plain colors and leaves the card as it is.
 
 ### NPV over 20 years
 
@@ -526,24 +526,22 @@ A program can run this model on a circuit of its own and show the model's page a
 | `islandName` | `island` | The word for one island, in small letters. Its plural adds an s. |
 | `shownSections` | `all` | The sections to show, separated by spaces or commas, always in the page's order. They are `input`, `logs`, `npv`, `annualCosts`, `costReductions`, `equipment`, `restoration`, `reliability`, `timeline`, `outageLog`, `generators`, `zones`, `billOfMaterials` and `files`. `input` is the form with the run controls, which shows anyway until a run has finished, `logs` the line that counts the warnings, and `files` the list of the run's files. |
 | `showDollars` | `on` | `off` leaves the dollar columns and dollar texts out of the sections that show other things too. The sections `npv`, `annualCosts`, `costReductions` and `billOfMaterials` are about dollars alone, so leave them out with `shownSections`. |
-| `callerName` | blank | The program's name, which opens each of its log entries. |
-| `callerLogDataFileName` | `input_callerLog.csv` | The file with the program's own log entries, which it writes into the model's folder. A run without the file has none. |
 
 The names are in every text of the page and of the two logs. The results files and the keys of `allOutputData.json` keep `Existing circuit`, `Upgraded circuit` and `island`, whatever the names are, and so do the names of the inputs in the form.
 
-The log file has the columns `log` and `text`. A `warning` goes to `log_warnings.csv` after the model's own and counts in the page's line, and a `note` goes to `log_how_results_were_computed.csv` after the model's own. Each opens with the program's name.
+The model's two logs, `outageResilience_log_warnings.csv` and `outageResilience_log_workflow.csv`, hold the model's own entries alone. A program that has warnings and a workflow of its own writes them to files of its own, and the page links them.
 
-```text
-log,text
-warning,Line 12 of the outage file is left out. It names no component.
-note,The hours each microgrid lasts are from REopt's outage simulation.
-```
-
-After the run, `outageResilience.writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None)` writes the page into one HTML file, for a web server that serves it as a plain file, in an iframe or on its own. It has the chosen sections but never `input` and `files`, and none of omf's header or buttons.
+After the run, `outageResilience.writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, callerLogs=None)` writes the page into one HTML file, for a web server that serves it as a plain file, in an iframe or on its own. It has the chosen sections but never `input` and `files`, and none of omf's header or buttons.
 
 - `path` is the file to write, `standalone_page.html` in the model's folder by default.
 - `linkBase` is the address of the model's folder for the links to the two logs, relative to the page. By default it is the way from the file's folder to the model's folder on disk, so serve both as they lie on disk or give the address.
 - `plotlySource` is the address of a plotly.js file the page loads in place of its own copy of 4.6 MB.
+- `callerLogs` gives the program's own logs a line under the model's, as "**MicrogridUP:** 2 warnings, in microgridUP_resilience_warnings.csv. Its workflow is in microgridUP_resilience_workflow.csv." It is a dict of `name`, the program's name, `warningCount`, how many warnings it has, and `warnings` and `workflow`, the addresses of its two files as the page sees them. `warnings` goes with a count above 0 and only then, and either file may be left out.
+
+```python
+outageResilience.writeStandalonePage(modelDir, 'tab.html', callerLogs={'name': 'MicrogridUP', 'warningCount': 2,
+    'warnings': 'microgridUP_resilience_warnings.csv', 'workflow': 'microgridUP_resilience_workflow.csv'})
+```
 
 The file holds the page's style sheet, results and map. The map loads its map library and its background pictures from the web, as every map of omf does.
 
