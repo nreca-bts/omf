@@ -7235,6 +7235,37 @@ def _testIslands(workDir):
     assert abs(crit.loc[crit['minutes'] > 1, 'outages_per_year'].sum() - 0.25) < 1e-12 and set(crit['minutes'].round(2)) == {0.17, 60.0} and not any(o.stretches for o in rates.groups)
 
 
+def _testMomentaryIslands(workDir):
+    ''' An interruption of exactly the Momentary Threshold is momentary in the results of a record with an island too, year by year,
+	and the island does not act for it, however its times on the timeline of overlapping outages are rounded
+	(Evaluator._endOf). One a microsecond longer is sustained. '''
+    threshold, takeover, day = 200 / 60, model.GENERATOR_TAKEOVER_MINUTES, pd.Timestamp('2023-03-05 00:00')
+    def results(outages):
+        # The stretches of load_crit with its island and each circuit's (sustained, momentary) interruptions of all customers in 2023.
+        evaluator, result, islands = _islandEvaluator(outages, workDir, hours=_islandHours(['MG', 'Deep']))
+        source = model.HistoryRecord('')
+        # The evaluator's outages happen half a time a year, once in a record of two years.
+        source.years, source.firstYear, source.lastYear = 2, 2023, 2024
+        years = model.recordResults(evaluator.feeder, evaluator.customers, evaluator.outages, source, evaluator.details(evaluator.existingResult()), result, threshold, (), islands)[0]['years']
+        return _stretchesOf(result, 'load_crit'), [tuple(round(years[0][circuit][key] * evaluator.customers.total, 6) for key in ('saifi', 'maifi')) for circuit in ('existing', 'upgraded')]
+    # A day without load_deep, whose island lasts two hours, and 60 short outages of the other island's boundary within it, which
+    # put out load_crit and load_soft.
+    starts = [day + pd.Timedelta(seconds=401 * k + 1) for k in range(60)]
+    assert any((offset + threshold) - offset > threshold for offset in ((start - day).total_seconds() / 60 for start in starts))
+    record = lambda minutes: [('long', 'line.sw_deep', str(day), 1440)] + [(str(k), 'line.sw_mg', str(start), minutes) for k, start in enumerate(starts)]
+    stretches, counts = results(record(threshold))
+    assert {kind for *_, kind in stretches} == {'out'} and len(stretches) == 60 and counts == [(1, 120), (1, 121)], (stretches[:3], counts)
+    stretches, counts = results(record(threshold + 1 / 6e7))
+    assert {kind for *_, kind in stretches} == {'takeover', 'fed'} and counts == [(121, 0), (1, 121)], (stretches[:3], counts)
+    # What is left once the two hours end, and a time out that is a fault inside the island and the takeover after it.
+    for extra, crit in ((0, (0, 2)), (1 / 6e7, (1, 1))):
+        stretches, counts = results([('1', 'line.l_main', str(day), 120 + threshold + extra)])
+        assert [kind for *_, kind in stretches] == ['takeover', 'fed', 'ranOut'] and counts == [(4, 0), (1 + 3 * crit[0], 3 * crit[1])], counts
+    for extra, soft in ((0, (0, 2)), (1 / 6e7, (1, 1))):
+        _, counts = results([('1', 'line.sw_mg', str(day), 100), ('2', 'line.l_in', str(day + pd.Timedelta(seconds=1987)), threshold - takeover + extra)])
+        assert counts[1] == (soft[0], soft[1] + 2), counts
+
+
 def _testRecordResults(workDir):
     ''' A record's results by year, month, outage and category of load, against numbers worked out by hand on the small circuit. '''
     # Outage 1 lasts 180 minutes over New Year, an hour of it in 2023. The island carries load_crit for two hours, so it is out
@@ -7661,6 +7692,9 @@ def _testCallerRun():
     script = code[code.index('var OUTAGE_TIPS'):]
     tips = re.findall(r"\['[^']+', (?:true|false), '((?:[^'\\\\]|\\\\.)*)'", script) + re.findall(r"\w+: '((?:[^'\\\\]|\\\\.)*)'", script[:script.index('};')]) + re.findall(r"\d, '((?:[^'\\\\]|\\\\.)*)'\]", script)
     assert len(tips) > 50 and all(_plainTip(tip) for tip in tips), (len(tips), [tip for tip in tips if not _plainTip(tip)])
+    # MAIFI_E's text has the caller's word for an island in it, so its parts are read one by one.
+    maifi = re.search(r"\['maifi', .*?, \d, '(.*)'\]", script).group(1).split("' + NAMES.anIsland + '")
+    assert len(maifi) == 2 and maifi[1].startswith(' or a backup generator carries the customer and runs out. ') and all(_plainTip(tip) for tip in maifi), maifi
     assert not re.findall(r'(?i)customer-minutes|outage minutes|click to sort', code) and not re.findall(r"\['[^']*\((?:hours|min|minutes)\)'", script)
     # Until a run has finished the form shows, so that the model can be run.
     assert titles(model.template.render(allInputDataDict={**model.defaultInputs(), **CALLER}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)) == ['Model Input']
@@ -8012,6 +8046,9 @@ class PartTests(unittest.TestCase):
 
     def test_islands(self):
         _testIslands(workDir())
+
+    def test_momentary_islands(self):
+        _testMomentaryIslands(workDir())
 
     def test_record_results(self):
         _testRecordResults(workDir())

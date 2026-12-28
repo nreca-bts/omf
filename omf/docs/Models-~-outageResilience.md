@@ -456,7 +456,7 @@ Six charts give SAIDI, SAIFI, CAIDI, MAIFI_E, ASAI and the energy not served (EN
 | SAIDI | customer-minutes of sustained interruptions / customers served |
 | SAIFI | sustained customer interruptions / customers served |
 | CAIDI | SAIDI / SAIFI |
-| MAIFI_E | customer momentary events / customers served. An outage counts once for a customer however many times a device trips and recloses in it, and not at all for a customer it also interrupts for longer. MAIFI, which counts every operation, can be close to twice as high. |
+| MAIFI_E | customer momentary events / customers served. An outage counts once for a customer however many times a device trips and recloses in it, and not at all for a customer it also interrupts for longer. The 10-second takeover of an island or a backup generator counts here even when its hours or its fuel run out before power returns, and the rest of the outage is then an interruption of its own, which counts in SAIFI when it is sustained. MAIFI, which counts every operation, can be close to twice as high. |
 | ASAI | 1 - SAIDI / 525,600, the minutes in a year |
 | ENS | each interrupted load's average kW x the hours it is out, momentary interruptions included, weighted by how often each outage happens |
 
