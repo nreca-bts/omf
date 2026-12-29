@@ -532,11 +532,10 @@ The names are in every text of the page and of the two logs. The results files a
 
 The model's two logs, `outageResilience_log_warnings.csv` and `outageResilience_log_workflow.csv`, hold the model's own entries alone. A program that has warnings and a workflow of its own writes them to files of its own, and the page links them.
 
-After the run, `outageResilience.writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, callerLogs=None)` writes the page into one HTML file, for a web server that serves it as a plain file, in an iframe or on its own. It has the chosen sections but never `input` and `files`, and none of omf's header or buttons.
+After the run, `outageResilience.writeStandalonePage(modelDir, path=None, linkBase=None, callerLogs=None)` writes the page into one HTML file, for a web server that serves it as a plain file, in an iframe or on its own. It has the chosen sections but never `input` and `files`, and none of omf's header or buttons.
 
 - `path` is the file to write, `standalone_page.html` in the model's folder by default.
 - `linkBase` is the address of the model's folder for the links to the two logs, relative to the page. By default it is the way from the file's folder to the model's folder on disk, so serve both as they lie on disk or give the address.
-- `plotlySource` is the address of a plotly.js file the page loads in place of its own copy of 4.6 MB.
 - `callerLogs` gives the program's own logs a line under the model's, as "**MicrogridUP:** 2 warnings, in microgridUP_resilience_warnings.csv. Its workflow is in microgridUP_resilience_workflow.csv." It is a dict of `name`, the program's name, `warningCount`, how many warnings it has, and `warnings` and `workflow`, the addresses of its two files as the page sees them. `warnings` goes with a count above 0 and only then, and either file may be left out.
 
 ```python
@@ -544,7 +543,7 @@ outageResilience.writeStandalonePage(modelDir, 'tab.html', callerLogs={'name': '
     'warnings': 'microgridUP_resilience_warnings.csv', 'workflow': 'microgridUP_resilience_workflow.csv'})
 ```
 
-The file holds the page's style sheet, results and map. The map loads its map library and its background pictures from the web, as every map of omf does.
+The file holds the page's style sheet, plotly.js (about 4.6 MB), results and map. The map loads its map library and its background pictures from the web, as every map of omf does.
 
 ## How Outages Are Simulated
 

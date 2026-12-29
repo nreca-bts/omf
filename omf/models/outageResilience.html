@@ -12,7 +12,7 @@
 	<style>body { padding-top:10px; }</style>
 	<script>allInputData={{ allInputDataDict | tojson }}</script>
 	<script>allOutputData={{ allOutputDataDict | tojson }}</script>
-	{% if standalone.plotlySource %}<script type="text/javascript" src="{{ standalone.plotlySource }}"></script>{% else %}<script>{{ standalone.plotly }}</script>{% endif %}
+	<script>{{ standalone.plotly }}</script>
 	{% else %}
 	{{ omfHeaders }}
 	<script type="text/javascript" src="{{pathPrefix}}/static/vendor/plotly/plotly-2.35.3.min.js"></script>

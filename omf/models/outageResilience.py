@@ -535,18 +535,16 @@ def _callerLogs(logs):
 		raise Exception(f'callerLogs has the address of a warnings file of {name}, {files["warnings"]["address"]}, and counts 0 warnings. Leave warnings out without a warning.')
 	return {'name': name, 'warningCount': count, **files}
 
-def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, callerLogs=None):
+def writeStandalonePage(modelDir, path=None, linkBase=None, callerLogs=None):
 	''' Write a finished run's page into one HTML file that works from any web server, or opened from disk, and inside an iframe,
 	and return its path. It is the model's own page, outageResilience.html, with the sections, names, dollar switch and
 	timeline colors of the run's inputs (CALLER_INPUTS) and without the parts omf draws, its header, the form with the run
-	controls (the section input) and the list of the run's files (the section files). The style sheet, the results and the map
-	are in the file.
+	controls (the section input) and the list of the run's files (the section files). The style sheet, plotly.js (about 4.6 MB),
+	the results and the map are in the file.
 	- path is the file to write, by default standalone_page.html in modelDir.
 	- linkBase is the address of modelDir as the page's links to the two logs give it, relative to the page. By default it is the
 	  way from the file's folder to modelDir on disk, blank when the file is in modelDir, so the file and modelDir must be
 	  served as they lie on disk. Give it when they are served in other places.
-	- plotlySource is the address of a plotly.js file for the page to load, as the page sees it, in place of the copy
-	  (about 4.6 MB) that the file holds by default. It should be the version the model's page uses, 2.35.3.
 	- callerLogs, for a program that runs the model, are its own logs, which the page's line at the top counts and links in a
 	  second line under the model's. They are a dict of name, the program's name, warningCount, how many warnings it has, and
 	  the addresses of its files as the page sees them, warnings, given when there is a warning and only then, and workflow,
@@ -566,7 +564,7 @@ def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, c
 	if not {'equipment', 'restoration', 'zones'} & set(sections):
 		outputs.pop('mapHtml', None)
 	text = template.render(allInputDataDict=inputs, allOutputDataDict=outputs, modelStatus='finished', standalone={'sections': sections, 'linkBase': linkBase, 'style': static('css/omf.css'),
-		'plotly': None if plotlySource else static('vendor/plotly/plotly-2.35.3.min.js'), 'plotlySource': plotlySource, 'callerLogs': callerLogs})
+		'plotly': static('vendor/plotly/plotly-2.35.3.min.js'), 'callerLogs': callerLogs})
 	path.write_text(text, encoding='utf-8')
 	return path
 

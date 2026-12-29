@@ -7833,11 +7833,11 @@ def _testCallerRun():
     assert path == Path(loc, 'standalone_page.html') and titles(text) == titles(page) and 'var FILES_BASE = "";' in text and 'plotly.js v2.35.3' in text
     for part in ('id="header"', 'Open Modeling Framework', '/static/', 'jquery-1.9.1', 'name="inputForm"', 'id="runButton"', 'id="deleteButton"', 'currentUser', 'rawOutput"'):
         assert part not in text.replace(json.dumps(data['mapHtml'])[1:-1], '') or part == '/static/' and '="/static/' not in text, part
-    # In another folder the links follow the way to the model's folder, or the address given, and plotly comes from its own address.
+    # In another folder the links follow the way to the model's folder, or the address given, and the page holds plotly there too.
     elsewhere = Path(runsDir(), 'pages', 'tab.html')
     elsewhere.parent.mkdir(exist_ok=True)
-    text = model.writeStandalonePage(loc, elsewhere, plotlySource='../plotly.js').read_text()
-    assert f'var FILES_BASE = "../admin/{Path(loc).name.replace(" ", "%20")}/";' in text and '<script type="text/javascript" src="../plotly.js"></script>' in text and 'plotly.js v2.35.3' not in text
+    text = model.writeStandalonePage(loc, elsewhere).read_text()
+    assert f'var FILES_BASE = "../admin/{Path(loc).name.replace(" ", "%20")}/";' in text and 'plotly.js v2.35.3' in text
     assert 'var FILES_BASE = "/data/run/";' in model.writeStandalonePage(loc, elsewhere, linkBase='/data/run').read_text()
     # The line at the top names the model's two logs, and a page given the caller's own logs has them for its second line, escaped. The
     # model's own page and a page without them have the model's line alone. A wrong callerLogs leaves the page as it is.
