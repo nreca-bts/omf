@@ -1,7 +1,7 @@
 {# What the run's inputs for a calling program say about the page, the names of the circuits and of an island, the sections to
-   show and whether dollar figures show (pageSettings). A page written to a file of its own (writeStandalonePage) has standalone,
-   with its sections, the style sheet and plotly in the page and none of omf's own parts. Until a run has finished the form
-   shows, so that the model can be run. #}
+   show, whether dollar figures show and the timeline chart's colors (pageSettings). A page written to a file of its own
+   (writeStandalonePage) has standalone, with its sections, the style sheet and plotly in the page and none of omf's own parts.
+   Until a run has finished the form shows, so that the model can be run. #}
 {% set page = pageSettings(allInputDataDict) %}
 {% set shown = standalone.sections if standalone else page.sections + ([] if modelStatus == 'finished' else ['input']) %}
 <head>
@@ -507,8 +507,8 @@
 			// The run's names of the two circuits and of an island (the model's Names), the one source of them in every text of the page.
 			// NAMES.existing and NAMES.upgraded stand alone, on tabs, chart labels and headers, NAMES.theExisting and NAMES.theUpgraded
 			// inside a sentence, as "the existing circuit", and NAMES.island, islands, anIsland and islandTitle are the word for an
-			// island. SHOW_DOLLARS says whether the sections show dollar figures.
-			var NAMES = {{ page.names | tojson }}, SHOW_DOLLARS = {{ page.dollars | tojson }};
+			// island. SHOW_DOLLARS says whether the sections show dollar figures, and TIMELINE_COLORS is cause or circuit (drawTimeline).
+			var NAMES = {{ page.names | tojson }}, SHOW_DOLLARS = {{ page.dollars | tojson }}, TIMELINE_COLORS = {{ page.timelineColors | tojson }};
 			// Formatting.
 			function money(x) { return (x === null || x === undefined) ? 'n/a' : (x < 0 ? '-$' : '$') + Math.abs(Number(x)).toLocaleString('en-US', {maximumFractionDigits: 0}); }
 			// A unit price keeps its cents when it has any (the fuel's $2.25 a gallon).
@@ -1783,7 +1783,10 @@
 			// time in hours on the bar's circuit, weighted on the upgraded circuit by how often each outage still happens there (the
 			// model's statistics). When nothing is proposed the existing circuit's bars stand alone. A cause has on the existing
 			// circuit the plotly color of its place among the run's causes (stats.causes) and on the upgraded circuit that color
-			// halfway to white (tint). The legend under the chart has a group for each circuit, the existing circuit's at the left,
+			// halfway to white (tint). A calling program can ask for a color for each circuit instead (TIMELINE_COLORS), which a
+			// record with one cause alone gets, plotly's first color for the existing circuit and its second for the upgraded circuit,
+			// as in the reliability metrics charts. A record with more causes keeps the causes' colors, since one color for each circuit
+			// could not tell the causes apart. The legend under the chart has a group for each circuit, the existing circuit's at the left,
 			// each listing the record's causes in the order of the model's causes, as "Existing circuit, vegetation", and the chart
 			// is as tall as the legend's lines need. With no dates, as with failure rates, the timeline's block is hidden. The
 			// section's heading is the chart's title, so the chart has none of its own.
@@ -1853,8 +1856,9 @@
 				Plotly.newPlot('timelineChart', traces, {font: {size: 14}, barmode: 'stack', height: 310 + below, hovermode: 'closest', margin: {t: 20, b: below, l: 90, r: 20},
 					xaxis: xaxis, yaxis: {title: 'Customer outage time (h)', range: range}, showlegend: true,
 					legend: {orientation: 'h', traceorder: 'grouped', groupclick: 'toggleitem', x: 0.5, xanchor: 'center', y: -45 / 290, yanchor: 'top'}}, {displaylogo: false});
-				// The upgraded circuit's colors, made from the ones plotly gave the existing circuit's traces.
-				if (TIMELINE_CIRCUITS.length > 1) {
+				// The upgraded circuit's colors, made from the ones plotly gave the existing circuit's traces. With one cause the first two
+				// traces are the two circuits, so plotly's own colors are already the circuits' colors and stay when those are asked for.
+				if (TIMELINE_CIRCUITS.length > 1 && !(TIMELINE_COLORS === 'circuit' && count === 1)) {
 					Plotly.restyle('timelineChart', {'marker.color': stats.causes.map(function(cause, i) { return tint(plotColor('timelineChart', i)); })},
 						stats.causes.map(function(cause, i) { return count + i; }));
 				}

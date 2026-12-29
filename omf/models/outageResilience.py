@@ -115,8 +115,9 @@ Budget the trials of the custom user upgrades come before it at step 0, and its 
 rounds).
 
 A program that runs this model and shows its page as its own sets the names of the circuits and of an island, the sections
-to show and whether dollar figures show by inputs that have no field in the form (CALLER_INPUTS, Names), and writes the page
-into one file of its own with writeStandalonePage, which can link the program's own logs beside the model's two.
+to show, whether dollar figures show and the timeline chart's colors by inputs that have no field in the form (CALLER_INPUTS,
+Names), and writes the page into one file of its own with writeStandalonePage, which can link the program's own logs beside
+the model's two.
 
 Usage:
 	python -m omf.models.outageResilience                # run _tests(), the default model's run with its page before and after
@@ -325,8 +326,10 @@ INPUT_BY_KEY = {entry['key']: entry for entry in INPUTS}
 #   existingCircuitPhrase and upgradedCircuitPhrase the circuits' names inside a sentence (Names).
 # - shownSections lists the page's sections to show (PAGE_SECTIONS), separated by spaces or commas, or is "all".
 # - showDollars is "on" or "off", which leaves every dollar figure out of the sections shown.
+# - timelineColors is "cause", a color for each cause in the timeline chart, or "circuit", which gives each circuit's bars its
+#   color in the reliability metrics charts when the record has one cause alone.
 CALLER_INPUTS = {'existingCircuitName': 'Existing circuit', 'upgradedCircuitName': 'Upgraded circuit', 'existingCircuitPhrase': '', 'upgradedCircuitPhrase': '', 'islandName': 'island',
-	'shownSections': 'all', 'showDollars': 'on'}
+	'shownSections': 'all', 'showDollars': 'on', 'timelineColors': 'cause'}
 # The page's sections in its order, input being the form with omf's run controls, logs the line that counts the warnings and
 # links to the logs, and files omf's list of the run's files.
 PAGE_SECTIONS = ('input', 'logs', 'npv', 'annualCosts', 'costReductions', 'equipment', 'restoration', 'reliability', 'timeline', 'outageLog', 'generators', 'zones', 'billOfMaterials', 'files')
@@ -377,14 +380,15 @@ OWN_NAMES = Names()
 
 def pageSettings(inputDict):
 	''' What the page's template asks about a run's inputs, {names: the attributes of Names, sections: the sections to show,
-	dollars: whether dollar figures show}. A shownSections the run stopped at, since it lists an unknown section, shows every
-	section, so that the page can show the error. '''
+	dollars: whether dollar figures show, timelineColors: cause or circuit}. A shownSections the run stopped at, since it lists an
+	unknown section, shows every section, so that the page can show the error. '''
 	inputDict = inputDict or {}
 	try:
 		sections = shownSections(_callerInput(inputDict, 'shownSections'))
 	except Exception:
 		sections = list(PAGE_SECTIONS)
-	return {'names': vars(Names(inputDict)), 'sections': sections, 'dollars': _callerInput(inputDict, 'showDollars').lower() != 'off'}
+	return {'names': vars(Names(inputDict)), 'sections': sections, 'dollars': _callerInput(inputDict, 'showDollars').lower() != 'off',
+		'timelineColors': 'circuit' if _callerInput(inputDict, 'timelineColors').lower() == 'circuit' else 'cause'}
 
 def defaultInputs():
 	''' The registry's defaults as the dict omf stores in allInputData.json. A file input named x is stored as xDataFileName
@@ -453,6 +457,9 @@ def readInputs(inputDict, modelDir=None):
 	values['showDollars'] = values['showDollars'].lower()
 	if values['showDollars'] not in ('on', 'off'):
 		raise Exception(f'showDollars must be one of on, off; got "{values["showDollars"]}".')
+	values['timelineColors'] = values['timelineColors'].lower()
+	if values['timelineColors'] not in ('cause', 'circuit'):
+		raise Exception(f'timelineColors must be one of cause, circuit; got "{values["timelineColors"]}".')
 	return values
 
 def _formHtml():
@@ -530,9 +537,10 @@ def _callerLogs(logs):
 
 def writeStandalonePage(modelDir, path=None, linkBase=None, plotlySource=None, callerLogs=None):
 	''' Write a finished run's page into one HTML file that works from any web server, or opened from disk, and inside an iframe,
-	and return its path. It is the model's own page, outageResilience.html, with the sections, names and dollar switch of the
-	run's inputs (CALLER_INPUTS) and without the parts omf draws, its header, the form with the run controls (the section
-	input) and the list of the run's files (the section files). The style sheet, the results and the map are in the file.
+	and return its path. It is the model's own page, outageResilience.html, with the sections, names, dollar switch and
+	timeline colors of the run's inputs (CALLER_INPUTS) and without the parts omf draws, its header, the form with the run
+	controls (the section input) and the list of the run's files (the section files). The style sheet, the results and the map
+	are in the file.
 	- path is the file to write, by default standalone_page.html in modelDir.
 	- linkBase is the address of modelDir as the page's links to the two logs give it, relative to the page. By default it is the
 	  way from the file's folder to modelDir on disk, blank when the file is in modelDir, so the file and modelDir must be

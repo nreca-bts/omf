@@ -526,6 +526,7 @@ A program can run this model on a circuit of its own and show the model's page a
 | `islandName` | `island` | The word for one island, in small letters. Its plural adds an s. |
 | `shownSections` | `all` | The sections to show, separated by spaces or commas, always in the page's order. They are `input`, `logs`, `npv`, `annualCosts`, `costReductions`, `equipment`, `restoration`, `reliability`, `timeline`, `outageLog`, `generators`, `zones`, `billOfMaterials` and `files`. `input` is the form with the run controls, which shows anyway until a run has finished, `logs` the line that counts the warnings, and `files` the list of the run's files. |
 | `showDollars` | `on` | `off` leaves the dollar columns and dollar texts out of the sections that show other things too. The sections `npv`, `annualCosts`, `costReductions` and `billOfMaterials` are about dollars alone, so leave them out with `shownSections`. |
+| `timelineColors` | `cause` | `circuit` gives each circuit's bars in the Outage timeline chart the color that circuit has in the Reliability metrics charts, when the record has one cause alone. With two or more causes the chart keeps a color for each cause, so that the causes can be told apart. |
 
 The names are in every text of the page and of the two logs. The results files and the keys of `allOutputData.json` keep `Existing circuit`, `Upgraded circuit` and `island`, whatever the names are, and so do the names of the inputs in the form.
 

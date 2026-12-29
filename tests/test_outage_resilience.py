@@ -471,8 +471,8 @@ def _testInputs():
 
 def _testCallerInputs(workDir):
     ''' The inputs for a program that runs the model (CALLER_INPUTS): their defaults, the names they make (Names), the sections,
-	the dollar switch, the errors, their hidden fields in the form, the inputs that a run no longer has and the calling program's
-	own logs, which the page alone knows (_callerLogs). '''
+	the dollar switch, the timeline's colors, the errors, their hidden fields in the form, the inputs that a run no longer has and
+	the calling program's own logs, which the page alone knows (_callerLogs). '''
     defaults = model.defaultInputs()
     assert {key: defaults[key] for key in model.CALLER_INPUTS} == model.CALLER_INPUTS and not set(model.CALLER_INPUTS) & set(model.INPUT_BY_KEY)
     # A blank or a missing input takes its default, as a form of an older study posts them.
@@ -493,6 +493,8 @@ def _testCallerInputs(workDir):
     _raises('shownSections lists statistics, upgradeCosts, but', changed, shownSections='statistics upgradeCosts')
     _raises('showDollars must be one of on, off; got "maybe".', changed, showDollars='Maybe')
     assert changed(showDollars='OFF')['showDollars'] == 'off' and not model.pageSettings({'showDollars': 'Off'})['dollars'] and model.pageSettings({'shownSections': 'charts'})['sections'] == list(model.PAGE_SECTIONS)
+    _raises('timelineColors must be one of cause, circuit; got "month".', changed, timelineColors='Month')
+    assert changed(timelineColors='CIRCUIT')['timelineColors'] == 'circuit' and [model.pageSettings(inputs)['timelineColors'] for inputs in (None, {'timelineColors': 'Circuit'}, {'timelineColors': 'Month'})] == ['cause', 'circuit', 'cause']
     # Hidden fields keep the inputs through a run from the page, each value escaped and none disabled, which a browser would not post.
     page = model.template.render(allInputDataDict={**defaults, 'islandName': '<"micro">'}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
     fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page))
@@ -7742,13 +7744,13 @@ def _testIslandRuns():
 
 # The inputs a program such as MicrogridUP gives to show the page as its own.
 CALLER = {'existingCircuitName': 'Without microgrid', 'upgradedCircuitName': 'Microgrid', 'existingCircuitPhrase': 'the circuit without the microgrids',
-    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off'}
+    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off', 'timelineColors': 'circuit'}
 
 
 def _testCallerRun():
     ''' The seventh set of full model runs, a run as a calling program makes it, iowa240 with two islands and the 13-outage
-	record, against the same run with the model's own names. Its names, sections and dollar switch show in the page and the logs
-	alone, and the results stay as they are but for the texts. '''
+	record, against the same run with the model's own names. Its names, sections, dollar switch and timeline colors show in the
+	page and the logs alone, and the results stay as they are but for the texts. '''
     files, critical = _exampleIslands(feeder())
     settings = {'defaultModelUpgrades': 'off', 'islandLoadShedding': 'on', 'momentaryMinutes': str(200 / 60)}
     ownLoc = _prepared(' with its own names', {**_record(model.TEST_OUTAGES), **files})
@@ -7810,7 +7812,7 @@ def _testCallerRun():
     assert 0 < ownPage.index('id="costReductionChart"') < ownPage.index('id="avoidedCostTable"') and 'id="costReductionChart"' not in page
     assert titles(ownPage) == ['Model Input', '', 'Annual outage costs', 'Annual cost reduction by upgrade', 'Equipment and upgrade locations', 'Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log',
         'New backup generators', 'Protection zones', 'Bill of materials', 'Raw Input and Output Files']
-    assert '"theUpgraded": "the circuit with the microgrids"' in page and 'SHOW_DOLLARS = false;' in page and '"theUpgraded": "the upgraded circuit"' in ownPage and 'SHOW_DOLLARS = true;' in ownPage
+    assert '"theUpgraded": "the circuit with the microgrids"' in page and 'SHOW_DOLLARS = false, TIMELINE_COLORS = "circuit";' in page and '"theUpgraded": "the upgraded circuit"' in ownPage and 'SHOW_DOLLARS = true, TIMELINE_COLORS = "cause";' in ownPage
     template = Path(omf.omfDir, 'models', model.modelName + '.html').read_text()
     code = re.sub(r'(?s)<!--.*?-->|/\*.*?\*/|{#.*?#}', '', re.sub(r'(?m)^\s*//.*$', '', template))
     assert not re.findall(r'(?i)(?:existing|upgraded) circuit', code), re.findall(r'(?i).{40}(?:existing|upgraded) circuit', code)
