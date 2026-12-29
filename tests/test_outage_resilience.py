@@ -9,6 +9,8 @@ import math
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from os.path import join as pJoin
@@ -79,7 +81,7 @@ def _deadLoads(feeder, runner, elementsOut):
 
 
 def _writeTestData():
-    ''' Regenerate the six bundled files iowa-240-four-outages-2024-2025.csv, iowa-240-thirteen-outages-2023-2025.csv, iowa-240-water-well-customer.csv, iowa-240-feeder-3-trim-and-recloser.csv,
+    ''' Regenerate the six bundled files iowa-240-four-outages-2024-2025.csv, iowa-240-thirteen-outages-2023-2025.csv, iowa-240-water-well-customer.csv, iowa-240-feeder-3-work-plan.csv,
 	cooperative-upgrade-costs-and-lives.csv and brown-typical-failure-rates.csv for the bundled iowa240 feeder, each in omf's examples folder under
 	its bundled name (BUNDLED_NAMES, bundledFile), brown-typical-failure-rates.csv as static/examples/outage-resilience/brown-typical-failure-rates.csv.
 	Usage: python -c "from tests import test_outage_resilience; test_outage_resilience._writeTestData()", in omf's checkout
@@ -93,8 +95,9 @@ def _writeTestData():
 	iowa-240-four-outages-2024-2025.csv, the default, is four outages adapted from it over two years, also from a fixed table. iowa-240-water-well-customer.csv holds one
 	row, load_2029 with a value of lost load of $600 a kWh as a water well pumping station serving about 900 people (every
 	other load's class from its phases), so that the default run proposes a generator and a user sees the New backup generators
-	section filled. The custom user upgrades file holds two rows on the backbone of feeder 3, trimming from bus3030 to bus3053
-	and a recloser on l_3030_3035, so that a run with it installs custom user upgrades before its search. The costs file
+	section filled. The custom user upgrades file is a work plan for feeder 3, trimming from bus3030 to bus3053 and a recloser on
+	l_3030_3035 on its backbone and a standby generator for the home at load_3056, which does not pay, so that a run with it
+	installs custom user upgrades before its search and warns of one. The costs file
 	holds the default costs, lives and maintenance of the generated options, and the
 	failure rates file Brown's typical values, the overhead backbone and laterals apart, the overhead rates split by cause, and
 	rows of their own for service transformers, the substation transformer and voltage regulators. '''
@@ -102,7 +105,8 @@ def _writeTestData():
     folder.mkdir(parents=True, exist_ok=True)
     tree = dssConvert.omdToTree(str(Path(omf.omfDir, 'static', 'publicFeeders', model.DEFAULT_FEEDER + '.omd')))
     feeder = model.Feeder(tree)
-    # iowa-240-thirteen-outages-2023-2025.csv, the test record, by date, one row per failed component.
+    # iowa-240-thirteen-outages-2023-2025.csv, the test record, by date, one row per failed component. The files have the columns in the order of OUTAGE_COLUMNS.
+    columns = ['outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause']
     pd.DataFrame([[1, 'l_3038_3039', 'overhead_line', '2023-03-14 05:16:00', '2023-03-14 10:11:43', 'vegetation'],
         [2, 'l_1005_1006', 'overhead_line', '2023-03-27 20:36:00', '2023-03-27 23:15:16', 'vehicle'],
         [3, 't_3052', 'service_transformer', '2023-04-11 03:26:00', '2023-04-11 05:13:59', 'wildlife'],
@@ -116,7 +120,7 @@ def _writeTestData():
         [10, 'l_3030_3035', 'overhead_line', '2025-04-28 17:55:00', '2025-04-28 19:33:41', 'vegetation'],
         [11, 't_3132', 'service_transformer', '2025-10-12 03:23:00', '2025-10-12 04:57:48', 'wildlife'],
         [12, 'l_2024_2025', 'underground_line', '2025-11-09 15:57:00', '2025-11-09 22:15:53', 'equipment'],
-        [13, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 11:44:43', 'lightning']], columns=list(model.OUTAGE_COLUMNS)).to_csv(bundledFile(model.TEST_OUTAGES), index=False)
+        [13, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 11:44:43', 'lightning']], columns=columns)[list(model.OUTAGE_COLUMNS)].to_csv(bundledFile(model.TEST_OUTAGES), index=False)
     # iowa-240-four-outages-2024-2025.csv, the default, is a small example on which the search shows most of what it does. It holds four of the test
     # record's outages (its 1, 12, 8 and 13), renumbered by date, its 1 and 12 moved into 2024 so that the record covers two
     # calendar years (each outage counts 1/2 a year), and outage 4 ends 30 minutes after the record's 13 so that a generator
@@ -125,7 +129,7 @@ def _writeTestData():
         [2, 'l_2024_2025', 'underground_line', '2024-11-09 15:57:00', '2024-11-09 22:15:53', 'equipment'],
         [3, 'l_2026_2027', 'overhead_line', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'wind_ice_heat'],
         [3, 'l_2027_2032', 'overhead_line', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'wind_ice_heat'],
-        [4, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'lightning']], columns=list(model.OUTAGE_COLUMNS)).to_csv(bundledFile(model.DEFAULT_OUTAGES), index=False)
+        [4, 'l_2003_2004', 'overhead_line', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'lightning']], columns=columns)[list(model.OUTAGE_COLUMNS)].to_csv(bundledFile(model.DEFAULT_OUTAGES), index=False)
     # iowa-240-water-well-customer.csv has every column and one row, which gives load_2029 its own value of lost load and a description, so that
     # the default run proposes a generator there and a user sees the New backup generators section filled. Every other load takes
     # the class its phases give. The load is a water well pumping station. Its 226 kWh a day, at EPA's 1,800 kWh a million
@@ -135,10 +139,12 @@ def _writeTestData():
     pd.DataFrame([['load_2029', '', '', 600, 'water well pumping station serving about 900 people']], columns=list(model.CUSTOMER_COLUMNS + model.CUSTOMER_OPTIONAL)).to_csv(
         bundledFile(model.DEFAULT_CUSTOMERS), index=False)
     # The custom user upgrades file holds two rows on the backbone of feeder 3 that share the span l_3030_3035, a pair that does
-    # not conflict. Trimming covers the six overhead spans from bus3030 to bus3053, 1,260 ft, and the recloser sits on
-    # l_3030_3035. Both leave up_front_cost blank, so the default costs price them, $6,300 and $40,000, and the default run's
-    # search works with the $203,700 they leave of its $250,000 Budget.
-    pd.DataFrame([[1, 'Trimming on the backbone of feeder 3', 'vegetation', 'bus3030', 'bus3053', ''], [2, 'Recloser on the backbone of feeder 3', 'recloser', 'bus3030', 'bus3035', '']],
+    # not conflict, and a standby generator for a home behind them. Trimming covers the six overhead spans from bus3030 to
+    # bus3053, 1,260 ft, and the recloser sits on l_3030_3035. Both leave up_front_cost blank, so the default costs price them,
+    # $6,300 and $40,000. The generator at load_3056 has a price of its own, $9,000, and saves far less than it costs, so the
+    # run warns of it. The default run's search works with the $194,700 the three leave of its $250,000 Budget.
+    pd.DataFrame([[1, 'Trimming on the backbone of feeder 3', 'vegetation', 'bus3030', 'bus3053', ''], [2, 'Recloser on the backbone of feeder 3', 'recloser', 'bus3030', 'bus3035', ''],
+        [3, 'Standby generator for the home at load 3056', 'generator', 't_bus3056_l', '', 9000]],
         columns=list(model.CUSTOM_USER_UPGRADE_COLUMNS)).to_csv(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES), index=False)
     # The default costs, placeholders for the utility's own numbers, in cooperatives' prices where the research found them
     # (the Help page gives each row's sources), line work per foot, devices and remote control per device, a generator
@@ -308,6 +314,16 @@ class _FullEvaluator(model.Evaluator):
         return set(range(len(self.groups)))
 
 
+# The standards, books, reports, tools and agencies the Help page names as sources, and what a formula has.
+SOURCES = re.compile(r'IEEE|ANSI|NFPA|\bRUS\b|\bCFR\b|\bOMB\b|\bEIA\b|\bEPRI\b|FEMA|\bDOE\b|Brown|Willis|Short\b|Venkata|Pahwa|S&C|ICE Calculator|REopt|Handbook|Hydro One|Connexus|San Diego|Duke|Puget|Iowa REC|OpenDSS\'s|\bpp?\. ?\d')
+FORMULA = re.compile(r'=|×| x |\+|\d [-/*] |[A-Z] [-/*] |\bminus\b')
+
+
+def _plainTip(text):
+    ''' Whether a tooltip names no source and holds no formula. '''
+    return not SOURCES.search(text) and not FORMULA.search(text)
+
+
 def _testInputs():
     ''' The input registry: defaults read back as typed values, bounds and choices are enforced, a lower bound can be open
 	(the Benefit/Cost Floor must be above 0), every tooltip is one or two sentences on what its input is and then an
@@ -321,20 +337,21 @@ def _testInputs():
     # Every input has a default. Every tooltip is one or two sentences on what its input is and then one sentence that gives
     # an example, the Customer File's and the Custom User Upgrades' alone keeping one more sentence after their examples, which
     # tells a user of another circuit to clear the bundled file or upload one of its own, with neither "The default of" nor
-    # the word realistic. No tooltip has a colon or a semicolon. The Budget defaults to $250,000 and sits in Outage Costs and
+    # the word realistic. No tooltip has a colon or a semicolon, names a source or holds a formula (_plainTip). The Budget defaults to $250,000 and sits in Outage Costs and
     # Economics beside the Discount Rate, a blank still meaning no limit, and the form has no Targets. The form's sections
     # hold the custom user upgrades and the default model upgrades apart.
     # A tooltip's sentences, split where a period and a space come before a capital letter or a digit, so that a page number
     # such as "p. 521" or "pp. 51-52" stays inside its sentence.
     sentences = lambda text: re.split(r'(?<=[.])(?<!\bp[.])(?<!\bpp[.])\s+(?=[A-Z0-9])', text)
     examples = {e['key']: [i for i, sentence in enumerate(sentences(e['tip'])) if sentence.startswith('For example, ')] for e in model.INPUTS}
-    assert len(model.INPUTS) == 41 and all(e['default'] != '' for e in model.INPUTS)
+    assert len(model.INPUTS) == 45 and all(e['default'] != '' for e in model.INPUTS)
     short = lambda e: (len(examples[e['key']]) == 1 and examples[e['key']][0] in (1, 2)
         and len(sentences(e['tip'])) == examples[e['key']][0] + (2 if e['key'] in ('customers', 'customUserUpgrades') else 1)
         and 'The default of' not in e['tip'] and 'realistic' not in e['tip'].lower())
     assert all(short(e) for e in model.INPUTS), [e['key'] for e in model.INPUTS if not short(e)]
     assert all(':' not in e['tip'] and ';' not in e['tip'] for e in model.INPUTS), [e['key'] for e in model.INPUTS if ':' in e['tip'] or ';' in e['tip']]
-    assert model.INPUT_BY_KEY['customers']['tip'].endswith('from FEMA\'s $150 a person a day for lost water service. For another circuit, clear this file or upload one of that circuit\'s own loads.')
+    assert all(_plainTip(e['tip']) for e in model.INPUTS), [e['key'] for e in model.INPUTS if not _plainTip(e['tip'])]
+    assert model.INPUT_BY_KEY['customers']['tip'].endswith('a value of lost load of $600 a kWh for the water service they lose. For another circuit, clear this file or upload one of that circuit\'s own loads.')
     assert model.INPUT_BY_KEY['budget']['tip'] == ('Up-front cost limit for the default model upgrades and the custom user upgrades together. Leave blank for no limit. For example, '
         'iowa240\'s 194 customers at about $320 a customer a year would receive a budget of about $250,000 over a 4-year work plan.')
     assert p['budget'] == 250000.0 and changed('budget', '')['budget'] is None and model.INPUT_BY_KEY['budget']['section'] == 'Outage Costs and Economics'
@@ -357,10 +374,16 @@ def _testInputs():
     # The Automated Switching Time, 2 minutes by default, sits beside the Manual Switching Time and must be given.
     assert p['automatedSwitchingMinutes'] == 2.0 and changed('automatedSwitchingMinutes', '10')['automatedSwitchingMinutes'] == 10.0
     assert [e['key'] for e in model.INPUTS].index('automatedSwitchingMinutes') == [e['key'] for e in model.INPUTS].index('manualSwitchingMinutes') + 1
+    # The Islands section comes last, its three files optional and none bundled, so their name boxes start empty, and an island
+    # carries every load of it by default.
+    assert model.SECTIONS[-1] == 'Islands' and [e['key'] for e in model.INPUTS if e['section'] == 'Islands'] == ['islands', 'islandHours', 'criticalLoads', 'islandLoadShedding']
+    unbundled = ('islands', 'islandHours', 'criticalLoads')
+    assert p['islandLoadShedding'] == 'off' and [(model.defaultInputs()[key + 'DataFileName'], model.defaultInputs()[key + 'FileName']) for key in unbundled] == [('input_islands.csv', ''),
+        ('input_islandHours.csv', ''), ('input_criticalLoads.csv', '')]
     # The file inputs, read with a model directory that holds the five bundled files under their stored names.
     folder = Path(tempfile.mkdtemp(prefix='outageResilience_test_inputs_'))
     for entry in model.INPUTS:
-        if entry['kind'] == 'file':
+        if entry['kind'] == 'file' and entry['key'] not in unbundled:
             shutil.copyfile(bundledFile(entry['default']), folder / entry['default'])
     filed = lambda inputs: model.readInputs(inputs, folder)
     def cleared(key, inputs):
@@ -382,7 +405,7 @@ def _testInputs():
     # Costs are required, so a missing file is an error that names the input while the input is in use, and none while it
     # is not, the Failure Rates File with the outage record selected and the Outages File with failure rates. A stored name
     # missing from the inputs takes the bundled default's, and without the model directory the file inputs are left out.
-    assert [e['key'] for e in model.INPUTS if e['kind'] == 'file' and e['optional']] == ['customers', 'customUserUpgrades']
+    assert [e['key'] for e in model.INPUTS if e['kind'] == 'file' and e['optional']] == ['customers', 'customUserUpgrades', *unbundled] and all(read[key + 'DataFileName'] is None for key in unbundled)
     assert cleared('customers', model.defaultInputs())['customersDataFileName'] is None and filed({**model.defaultInputs(), 'customUserUpgradesDataFileName': ' '})['customUserUpgradesDataFileName'] is None
     for key in ('outages', 'defaultCosts'):
         _raises(f'"{model.INPUT_BY_KEY[key]["label"]}" needs a file. Choose a file for it.', cleared, key, model.defaultInputs())
@@ -391,7 +414,7 @@ def _testInputs():
     assert cleared('failureRates', model.defaultInputs())['failureRatesDataFileName'] is None and cleared('outages', rates)['outagesDataFileName'] is None
     assert filed({k: v for k, v in model.defaultInputs().items() if k != 'customersDataFileName'})['customersDataFileName'] == model.DEFAULT_CUSTOMERS
     _raises('"Outages File" needs a file. Choose a file for it.', filed, {**model.defaultInputs(), 'outagesDataFileName': ''})
-    assert not any(key.endswith('DataFileName') for key in p) and all(Path(folder, e['default']).is_file() for e in model.INPUTS if e['kind'] == 'file')
+    assert not any(key.endswith('DataFileName') for key in p) and all(Path(folder, e['default']).is_file() for e in model.INPUTS if e['kind'] == 'file' and e['key'] not in unbundled)
     shutil.rmtree(folder)
     # The Load Growth, 2.5% a year by default, typed like the Discount Rate, the only input of the protection rules.
     assert p['loadGrowth'] == 0.025 and model.INPUT_BY_KEY['loadGrowth']['section'] == model.SECTIONS[0] and changed('loadGrowth', '0')['loadGrowth'] == 0.0
@@ -434,16 +457,64 @@ def _testInputs():
     assert len(numbers) == 31 and optional == [e['key'] for e in model.INPUTS if e['kind'] == 'number' and e['optional']] == ['budget'] and form.count('required="required"') == 30 and 'data-optional' not in form and not any(e['showWhen'] for e in model.INPUTS if e['kind'] == 'number'), optional
     assert all(r'pattern="^(\d*\.?\d+([eE][+\-]?\d+)?)?$"' in numbers[key] for key in optional) and all(r'pattern="^\d*\.?\d+([eE][+\-]?\d+)?$"' in tag for key, tag in numbers.items() if key not in optional)
     assert '<!-- REGISTRY INPUTS -->' not in model.template.render(allInputDataDict=model.defaultInputs(), allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
-    # The five file inputs on the page, here with the Customer File cleared as omf keeps it after a run, its stored name kept
+    # The eight file inputs on the page, here with the Customer File cleared as omf keeps it after a run, its stored name kept
     # and its name box empty. Each is omf's file chooser with Clear in its menu, and its file input is named for the stored
     # name, which omf saves an upload under. The required ones are marked for the page's check (orValidate), the optional
     # ones not.
     files = [e for e in model.INPUTS if e['kind'] == 'file']
     page = model.template.render(allInputDataDict={**model.defaultInputs(), 'customersFileName': ''}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
-    assert len(files) == 5 and page.count('<button type="button" data-action="clear">Clear</button>') == 5 and all(f'<input id="{e["key"]}File" name="{e["default"]}" type="file" accept=".csv"' in page for e in files)
+    assert len(files) == 8 and page.count('<button type="button" data-action="clear">Clear</button>') == 8 and all(f'<input id="{e["key"]}File" name="{e["default"]}" type="file" accept=".csv"' in page for e in files)
     assert '<input id="customersDataFileName" name="customersDataFileName" value="input_customers.csv" type="hidden">' in page and '<input id="customersFileName" name="customersFileName" value="" readonly class="uploadFileName" placeholder="No file chosen"' in page
     marks = {e['key']: re.search(r'<div class="shortInput"([^>]*)><label class="tooltip">' + re.escape(html.escape(e['label'])) + '<', form).group(1) for e in files}
-    assert {key: 'data-required-file="1"' in mark for key, mark in marks.items()} == {'outages': True, 'failureRates': True, 'customers': False, 'customUserUpgrades': False, 'defaultCosts': True}, marks
+    assert {key: 'data-required-file="1"' in mark for key, mark in marks.items()} == {'outages': True, 'failureRates': True, 'customers': False, 'customUserUpgrades': False, 'defaultCosts': True, **dict.fromkeys(unbundled, False)}, marks
+
+
+def _testCallerInputs(workDir):
+    ''' The inputs for a program that runs the model (CALLER_INPUTS): their defaults, the names they make (Names), the sections,
+	the dollar switch, the timeline's colors, the errors, their hidden fields in the form, the inputs that a run no longer has and
+	the calling program's own logs, which the page alone knows (_callerLogs). '''
+    defaults = model.defaultInputs()
+    assert {key: defaults[key] for key in model.CALLER_INPUTS} == model.CALLER_INPUTS and not set(model.CALLER_INPUTS) & set(model.INPUT_BY_KEY)
+    # A blank or a missing input takes its default, as a form of an older study posts them.
+    blank = {**defaults, **dict.fromkeys(model.CALLER_INPUTS, '')}
+    missing = {key: value for key, value in defaults.items() if key not in model.CALLER_INPUTS}
+    assert model.readInputs(blank) == model.readInputs(missing) == model.readInputs(defaults) and model.pageSettings(blank) == model.pageSettings(None) == model.pageSettings(defaults)
+    own = model.Names()
+    assert (own.existing, own.theExisting, own.upgraded, own.theUpgraded) == ('Existing circuit', 'the existing circuit', 'Upgraded circuit', 'the upgraded circuit')
+    assert (own.island, own.islands, own.anIsland, own.islandTitle) == ('island', 'islands', 'an island', 'Island')
+    # Without a phrase a name is quoted in a sentence, unless it is a circuit's.
+    names = model.Names({'existingCircuitName': 'Base circuit', 'upgradedCircuitName': ' With  microgrids ', 'islandName': 'microgrid'})
+    assert (names.theExisting, names.upgraded, names.theUpgraded) == ('the base circuit', 'With microgrids', 'the "With microgrids" circuit') and (names.anIsland, names.islandTitle) == ('a microgrid', 'Microgrid')
+    assert model.Names({'upgradedCircuitPhrase': 'the circuit with the microgrids'}).theUpgraded == 'the circuit with the microgrids'
+    # The sections come in the page's order.
+    assert model.shownSections('all') == list(model.PAGE_SECTIONS) and model.shownSections('outageLog, timeline, logs restoration') == ['logs', 'restoration', 'timeline', 'outageLog']
+    changed = lambda **inputs: model.readInputs({**defaults, **inputs})
+    _raises(['shownSections lists charts, maps, but', 'annualCosts'], changed, shownSections='logs charts maps')
+    _raises('shownSections lists statistics, upgradeCosts, but', changed, shownSections='statistics upgradeCosts')
+    _raises('showDollars must be one of on, off; got "maybe".', changed, showDollars='Maybe')
+    assert changed(showDollars='OFF')['showDollars'] == 'off' and not model.pageSettings({'showDollars': 'Off'})['dollars'] and model.pageSettings({'shownSections': 'charts'})['sections'] == list(model.PAGE_SECTIONS)
+    _raises('timelineColors must be one of cause, circuit; got "month".', changed, timelineColors='Month')
+    assert changed(timelineColors='CIRCUIT')['timelineColors'] == 'circuit' and [model.pageSettings(inputs)['timelineColors'] for inputs in (None, {'timelineColors': 'Circuit'}, {'timelineColors': 'Month'})] == ['cause', 'circuit', 'cause']
+    # Hidden fields keep the inputs through a run from the page, each value escaped and none disabled, which a browser would not post.
+    page = model.template.render(allInputDataDict={**defaults, 'islandName': '<"micro">'}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
+    fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page))
+    assert {key: html.unescape(value) for key, value in fields.items()} == {**model.CALLER_INPUTS, 'islandName': '<"micro">'}
+    # The inputs of a study from before the caller had logs of its own change nothing, neither its run nor its page, and the form
+    # no longer posts them.
+    older = {**defaults, 'callerName': 'MicrogridUP', 'callerLogDataFileName': 'input_callerLog.csv'}
+    assert model.readInputs(older) == model.readInputs(defaults) and model.pageSettings(older) == model.pageSettings(defaults) and not {'callerName', 'callerLogDataFileName'} & set(defaults)
+    page = model.template.render(allInputDataDict=older, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)
+    assert dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', page)) == model.CALLER_INPUTS
+    # The program's logs by their addresses as the page sees them, each link's text its file's base name.
+    logs = {'name': 'MicrogridUP', 'warningCount': 2, 'warnings': 'microgridUP_resilience_warnings.csv', 'workflow': '../a%20run/work%26flow.csv?v=1'}
+    assert model._callerLogs(logs) == {'name': 'MicrogridUP', 'warningCount': 2, 'warnings': {'address': 'microgridUP_resilience_warnings.csv', 'file': 'microgridUP_resilience_warnings.csv'},
+        'workflow': {'address': '../a%20run/work%26flow.csv?v=1', 'file': 'work&flow.csv'}}
+    assert model._callerLogs({'name': ' Micro  gridUP ', 'warningCount': 0, 'warnings': None}) == {'name': 'Micro gridUP', 'warningCount': 0, 'warnings': None, 'workflow': None}
+    for changes, words in (({'name': ' '}, 'callerLogs needs a name, the name of the calling program.'), ({'name': None}, 'callerLogs needs a name'),
+            *(({'warningCount': count}, 'The warningCount of callerLogs must be a whole number of 0 or more; got ' + repr(count) + '.') for count in (-1, 2.0, '2', True, None)),
+            ({'warnings': None}, 'callerLogs counts 2 warnings of MicrogridUP and has no address of the file that holds them, warnings.'), ({'warningCount': 1, 'warnings': ''}, 'callerLogs counts 1 warning of MicrogridUP'),
+            ({'warningCount': 0}, 'callerLogs has the address of a warnings file of MicrogridUP, microgridUP_resilience_warnings.csv, and counts 0 warnings.')):
+        _raises(words, model._callerLogs, {**logs, **changes})
 
 
 def _testHelpers():
@@ -662,6 +733,255 @@ def _testCircuit(tree, feeder):
         {'!CMD': 'new', 'object': 'storage.pack', 'bus1': bus, 'kwrated': '5', 'kwhrated': '20', 'kv': '0.208', 'phases': '3', '%stored': '80'}], at=1 + max(i for i, ob in enumerate(tree) if ob.get('!CMD') == 'new')))
     assert sorted((d['type'], d['name']) for d in withDer.der) == [('battery', 'pack'), ('generator', 'old_diesel'), ('solar', 'roof')] and {d['vertex'] for d in withDer.der} == {model._vertex(bus)}
     return withDer
+
+
+def _openDssAgrees(workDir, *commands):
+    ''' Read a small circuit with these commands after its definitions, as omf imports it, and check the model's view against
+	OpenDSS's own solution, the loads in service with their kW and the first bus of l_d while it is in service. The source
+	feeds bus b, which feeds load_b, l_c to load_c and l_d to load_d. Returns the Feeder. '''
+    dss = Path(workDir, 'commands.dss')
+    dss.write_text('\n'.join(['clear', 'new object=circuit.s bus1=src.1.2.3 basekv=12.47 phases=3', 'new object=linecode.oh nphases=3 r1=0.3 x1=0.4 units=mi',
+        *(f'new object=line.l_{name} bus1={a}.1.2.3 bus2={name}.1.2.3 phases=3 linecode=oh length=1 units=kft' for name, a in (('b', 'src'), ('c', 'b'), ('d', 'b'))),
+        *(f'new object=load.load_{name} bus1={name}.1.2.3 phases=3 kv=12.47 kw=10' for name in 'bcd'), *commands, 'set voltagebases=[12.47 4.16 0.208]', 'calcvoltagebases', 'solve']) + '\n')
+    omd = Path(workDir, 'commands.omd')
+    dssConvert.dssToOmd(str(dss), str(omd))
+    tree = model.readCircuit(omd)[0]
+    feeder = model.Feeder(tree, [])
+    volts, _ = model.PowerFlowExtent(feeder, workDir).run(tree, 'commands_solved')
+    live = {bus for bus, row in model.PowerFlowExtent.busVoltages(volts).iterrows() if row['pu'] > 0.5}
+    engine, served = opendss.dss, {}
+    for name in engine.Loads.AllNames():
+        engine.Circuit.SetActiveElement(f'load.{name}')
+        if engine.CktElement.Enabled() and not engine.CktElement.IsOpen(1, 0) and engine.CktElement.BusNames()[0].split('.')[0].lower() in live:
+            engine.Loads.Name(name)
+            served[name.lower()] = round(engine.Loads.kW(), 6)
+    assert {name: load['kw'] for name, load in feeder.loads.items()} == served, (commands, {name: load['kw'] for name, load in feeder.loads.items()}, served)
+    engine.Circuit.SetActiveElement('line.l_d')
+    if 'line.l_d' in feeder.up:
+        assert feeder.up['line.l_d'] == engine.CktElement.BusNames()[0].split('.')[0].lower(), (commands, feeder.up['line.l_d'], engine.CktElement.BusNames())
+    return feeder
+
+
+def _testCommands(workDir):
+    ''' The commands after an object's definition, each read as OpenDSS solves it (_openDssAgrees), and the ones the model does
+	not follow, which are errors or warnings. '''
+    agrees = lambda *commands: _openDssAgrees(workDir, *commands)
+    everyone, without = {'load_b': 10.0, 'load_c': 10.0, 'load_d': 10.0}, {'load_b': 10.0, 'load_c': 10.0}
+    kw = lambda *commands: {name: load['kw'] for name, load in agrees(*commands).loads.items()}
+    assert kw() == everyone
+    # A line moved by an edit, by a property's full name and by a continued edit.
+    for moved in (('edit line.l_d bus1=c.1.2.3',), ('edit object=line.l_d bus1=c.1.2.3',), ('line.l_d.bus1=c.1.2.3',), ('edit line.l_d length=2', 'more bus1=c.1.2.3')):
+        assert agrees(*moved).up['line.l_d'] == 'c', moved
+    # A line taken out of service, back in service, and the last command winning. An open terminal stays open through an edit,
+    # a disable and an enable, and a close closes its own terminal alone.
+    for out in (('edit line.l_d enabled=no',), ('edit line.l_d enab=n',), ('line.l_d.enabled=no',), ('disable line.l_d',), ('open line.l_d 1',), ('open line.l_d',), ('open line.l_d 2',), ('open line.l_d 1', 'close line.l_d 2'),
+            ('open line.l_d 1', 'edit line.l_d enabled=yes'), ('open line.l_d 1', 'disable line.l_d', 'enable line.l_d'), ('enable line.l_d', 'disable line.l_d')):
+        assert kw(*out) == without and agrees(*out).normallyOpen == {'line.l_d'}, out
+    for back in (('disable line.l_d', 'enable line.l_d'), ('edit line.l_d enabled=no', 'edit line.l_d enabled=yes'), ('open line.l_d 1', 'close line.l_d 1'), ('open line.l_d 1 2', 'close line.l_d 1')):
+        assert kw(*back) == everyone, back
+    # Loads, whose kW and bus an edit changes and which a disable takes out, with a warning. So does an open, which is read here
+    # without a solve, since OpenDSS's own solution of a load with an open terminal is not a number in some runs.
+    assert kw('edit load.load_d kw=99') == {**everyone, 'load_d': 99.0} and agrees('edit load.load_d bus1=c.1.2.3').loads['load_d']['vertex'] == 'c'
+    for off in ('disable load.load_d', 'edit load.load_d enabled=no'):
+        assert kw(off) == without
+        assert '1 load is disabled or open in the circuit and is left out, as OpenDSS leaves it out: load_d.' in agrees(off).warnings
+    opened = model.Feeder(copy.deepcopy(SMALL_TREE) + [{'!CMD': 'open', 'object': 'load.load_out', 'term': '1'}], [])
+    assert sorted(opened.loads) == ['load_crit', 'load_deep', 'load_soft'] and any('left out, as OpenDSS leaves it out: load_out.' in w for w in opened.warnings)
+    # omf's importer writes a disabled line as enabled and then disables it by an edit, here one that would close a loop, which
+    # so is a tie. OpenDSS passes over a change of an object the circuit does not have.
+    loop = agrees('new object=line.l_tie bus1=c.1.2.3 bus2=d.1.2.3 phases=3 linecode=oh length=1 units=kft enabled=yes', 'edit object=line.l_tie enabled=no')
+    assert [tie['element'] for tie in loop.existingTies()] == ['line.l_tie'] and kw('disable line.none', 'edit line.none bus1=c') == everyone
+    # A transformer's windings, written one by one, give its buses and voltages, so it is a service transformer.
+    wound = agrees('new object=transformer.t1 phases=3 windings=2 wdg=1 bus=c.1.2.3 kv=12.47 kva=50 wdg=2 bus=t.1.2.3 kv=0.208 kva=50', 'new object=load.load_t bus1=t.1.2.3 phases=3 kv=0.208 kw=5')
+    assert wound.elements['transformer.t1']['kvs'] == [12.47, 0.208] and wound.componentType('transformer.t1') == 'service_transformer' and wound.devices['transformer.t1'] == 'fuse'
+    assert agrees('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 4.16] kvas=[50 50]', 'edit transformer.t1 wdg=1 bus=d.1.2.3').up['transformer.t1'] == 'd'
+    # Devices and controls that are off do nothing, whether their definition or a later command says so.
+    relay = 'new object=relay.r1 monitoredobj=line.l_d monitoredterm=1 phasetrip=100'
+    assert agrees(relay).ownDevices == {'line.l_d': 'breaker'} and agrees(relay + ' enabled=no').ownDevices == agrees(relay, 'disable relay.r1').ownDevices == {}
+    assert agrees(relay, 'edit relay.r1 monitoredobj=line.l_c').ownDevices == {'line.l_c': 'breaker'}
+    regulator = ('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 12.47] kvas=[500 500]', 'new object=regcontrol.g1 transformer=t1 winding=2 vreg=120 ptratio=60 band=2')
+    assert agrees(*regulator).componentType('transformer.t1') == 'voltage_regulator' and agrees(*regulator, 'disable regcontrol.g1').componentType('transformer.t1') == 'substation_transformer'
+    generator = 'new object=generator.g1 bus1=c.1.2.3 phases=3 kv=12.47 kw=5'
+    assert len(agrees(generator).der) == 1 and agrees(generator, 'disable generator.g1').der == [] and agrees(generator, 'edit generator.g1 bus1=d.1.2.3').der[0]['vertex'] == 'd'
+    # A line keeps the unit its line code had when it was given the code, and a load shape's edit reaches the loads that name it.
+    coded = ('new object=line.l_e bus1=b.1.2.3 bus2=e.1.2.3 phases=3 linecode=oh length=2', 'edit linecode.oh units=km')
+    assert agrees(*coded).lengthFeet('line.l_e') == 2 * 5280.0
+    shaped = agrees('new object=loadshape.s1 npts=2 interval=12 mult=[1 1]', 'edit load.load_d yearly=s1', 'edit loadshape.s1 mult=[1 3]')
+    assert (shaped.loads['load_d']['avg_kw'], shaped.loads['load_d']['peak_kw'], shaped.loads['load_c']['avg_kw']) == (20.0, 30.0, 10.0)
+    # An edit that moves the circuit's own Vsource by its full name, and another that disables it.
+    assert agrees('vsource.source.bus1=src.1.2.3').source == 'src' and agrees('new object=vsource.v2 bus1=src.1.2.3 basekv=12.47', 'disable vsource.v2').otherSource is None
+    # What the model does not follow. A command it cannot apply is an error, and one that leaves its kW apart from OpenDSS's, or
+    # opens a line on some phases alone, a warning. omf's importer takes no batchedit, so its rows come from a tree.
+    read = lambda *rows: model.Feeder(copy.deepcopy(SMALL_TREE) + list(rows), [])
+    for command in ('batchedit', 'reconductor'):
+        _raises(f'The circuit has 1 command(s) that change its objects in a way the model does not follow ({command})', read, {'!CMD': command, 'line1': 'l_main', 'line2': 'l_in', 'linecode': 'oh_3p'})
+    said = lambda words, *rows: [w for w in read(*rows).warnings if words in w]
+    assert len(said('sets a load multiplier of 2 (set loadmult)', {'!CMD': 'set', 'loadmult': '2'})) == 1 and not said('load multiplier', {'!CMD': 'set', 'loadmult': '2'}, {'!CMD': 'set', 'loadmult': '1'})
+    assert len(said('allocates its loads (allocateloads)', {'!CMD': 'allocateloads'})) == 1
+    for key in ('kva', 'xfkva', 'kwh'):
+        assert len(said('does not read (load_out), so it keeps the kw they had', {'!CMD': 'edit', 'object': 'load.load_out', key: '50'})) == 1
+    assert not said('does not read', {'!CMD': 'edit', 'object': 'load.load_out', 'kw': '5', 'kva': '50'})
+    one = {'!CMD': 'open', 'object': 'line.l_in', 'term': '1', 'cond': '2'}
+    assert len(said('opens some conductors of line.l_in alone', one)) == 1 and not said('some conductors', *({**one, 'cond': str(k)} for k in (1, 2, 3)))
+    assert not [w for w in read().warnings if 'does not' in w or 'loadmult' in w]
+
+
+def _testSwitchControls(workDir):
+    ''' A line that a SwtControl holds open is open, each case read as OpenDSS solves it (_openDssAgrees), and a tie that one
+	holds open closes when a restoration closes it. '''
+    control = 'new object=swtcontrol.s1 switchedobj=line.l_d switchedterm=1 '
+    everyone, without = ['load_b', 'load_c', 'load_d'], ['load_b', 'load_c']
+    served = lambda *commands: sorted(_openDssAgrees(workDir, *commands).loads)
+    # Held open by its action, its normal state or its state, the last one written winning, at either terminal, and by an
+    # action a close of the line does not undo, since the control opens it again at the solve.
+    for held in ((control + 'action=open',), (control + 'normal=open',), (control + 'state=open',), (control + 'action=open delay=1000',), (control + 'normal=close state=open',), (control + 'state=open lock=yes',),
+            (control.replace('switchedterm=1', 'switchedterm=2') + 'action=open',), (control + 'action=open', 'close line.l_d 1'), ('open line.l_d 1', control + 'action=close'), (control + 'action=close', 'open line.l_d 1'),
+            (control + 'action=open lock=yes', 'edit swtcontrol.s1 lock=no')):
+        assert served(*held) == without, held
+    # Closed, by a later command, a lock that drops the action, a control that is off, or a close after the control acted.
+    for closed in ((control + 'action=close',), (control + 'normal=open state=close',), (control + 'normal=open action=close',), (control + 'action=open', 'edit swtcontrol.s1 action=close'),
+            (control + 'state=open', 'edit swtcontrol.s1 action=close'), ('open line.l_d 1', control + 'state=close'), (control + 'state=open', 'close line.l_d 1'), (control + 'action=open lock=yes',),
+            (control + 'lock=yes action=open',), (control + 'lock=yes state=open',), (control + 'action=open enabled=no',), (control + 'action=open', 'disable swtcontrol.s1'), (control + 'action=open', 'set controlmode=off'),
+            (control + 'action=open', 'solve', 'close line.l_d 1'), (control + 'action=open lock=yes', 'solve', 'edit swtcontrol.s1 lock=no')):
+        assert served(*closed) == everyone, closed
+    # A tie of the circuit's own that a SwtControl holds open is a tie, which the tie check and the second fault study close.
+    tie = {**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4'}
+    restored = []
+    for opened in ([{**tie, 'enabled': 'false'}], [tie, {'!CMD': 'new', 'object': 'swtcontrol.s1', 'switchedobj': 'line.tie_own'}, {'!CMD': '~', 'switchedterm': '1', 'state': 'open'}, {'!CMD': 'edit', 'object': 'swtcontrol.s1', 'action': 'open'}]):
+        feeder = model.Feeder(copy.deepcopy(SMALL_TREE) + opened, [])
+        assert [t['element'] for t in feeder.existingTies()] == ['line.tie_own']
+        engine = model.PowerFlowExtent(feeder, workDir, 60.0)
+        status = engine.status(model.Outage('1', 'line.sw_mg', 300, 'equipment', 1.0, 'history', start=pd.Timestamp('2023-03-05 10:30')), model.NetworkState(feeder))
+        restored.append((status.minutes, status.notes))
+        tied = model.Feeder(model.tieClosedTree(feeder.tree, feeder.existingTies()[0], 'line.sw_deep'), [])
+        assert tied.up['line.tie_own'] == 'src' and 'line.sw_deep' in tied.normallyOpen and not any('swtcontrol' in str(ob.get('object', '')) for ob in tied.tree)
+    assert restored[0] == restored[1] and restored[0][0]['load_deep'] == 120, restored
+
+
+def _testLike(workDir):
+    ''' An object written like another takes the other's properties as they are at that point, but for its buses and whether it
+	is enabled, over the ones written before it and under the ones written after it, as OpenDSS copies them. '''
+    agrees = lambda *commands: _openDssAgrees(workDir, *commands)
+    # A line copies the length, its unit, the line code and the phases, and a load its kW, phases and shape.
+    line = 'new object=line.l_e like=l_d bus1=b.1.2.3 bus2=e.1.2.3'
+    feeder = agrees(line, 'new object=load.load_e like=load_d bus1=e.1.2.3')
+    copied, other = feeder.elements['line.l_e'], feeder.elements['line.l_d']
+    assert all(copied[key] == other[key] for key in ('length_ft', 'linecode', 'phases', 'kvs')) and copied['vertices'] == ['b', 'e'] and feeder.loads['load_e']['kw'] == 10.0 and feeder.loads['load_e']['phases'] == 3
+    # What is written before like gives way and what is written after it wins, and like takes the other's edits up to there.
+    assert agrees('new object=load.load_e bus1=c.1.2.3 phases=3 kw=7 like=load_d').loads['load_e']['kw'] == 10.0 and agrees('new object=load.load_e bus1=c.1.2.3 like=load_d kw=7').loads['load_e']['kw'] == 7.0
+    assert agrees('edit load.load_d kw=30', 'new object=load.load_e bus1=c.1.2.3 like=load_d', 'edit load.load_d kw=40').loads['load_e']['kw'] == 30.0
+    assert agrees('edit load.load_c kw=25', 'edit load.load_d like=load_c').loads['load_d'] ['kw'] == 25.0
+    # A line like one that is disabled or open is in service itself.
+    for off in ('disable line.l_d', 'open line.l_d 1'):
+        assert sorted(agrees(off, line, 'new object=load.load_e like=load_c bus1=e.1.2.3').loads) == ['load_b', 'load_c', 'load_e']
+    # A transformer copies its windings' voltages and a relay its line.
+    twin = agrees('new object=transformer.t1 phases=3 windings=2 buses=[c.1.2.3 t.1.2.3] kvs=[12.47 0.208] kvas=[50 50]', 'new object=transformer.t2 like=t1 buses=[d.1.2.3 u.1.2.3]')
+    assert twin.elements['transformer.t2']['kvs'] == [12.47, 0.208] and twin.up['transformer.t2'] == 'd' and twin.componentType('transformer.t2') == 'service_transformer'
+    _raises('The circuit writes load.load_e like nothing, and no load of that name is defined before it, which OpenDSS refuses.', model.Feeder,
+        copy.deepcopy(SMALL_TREE) + [{'!CMD': 'new', 'object': 'load.load_e', 'bus1': 'b1', 'like': 'nothing'}])
+
+
+def _testSources():
+    ''' The source of an OpenDSS circuit. OpenDSS makes a Vsource named source with every circuit, and a circuit may leave it
+	connected to nothing and take its power from another Vsource, whose bus is then the source, while two such Vsources on
+	two buses are an error that names them. '''
+    def circuit(*sources, parts=('sub',), extra=()):
+        # A line from each part's bus to its load, and the Vsources given as (command, name, bus, properties).
+        return [{'!CMD': 'new', 'object': 'circuit.w'}] + [{'!CMD': cmd, 'object': f'vsource.{name}', 'basekv': '2.4', 'bus1': f'{bus}.1.2.3', **more} for cmd, name, bus, more in sources] + [
+            ob for part in parts for ob in ({'!CMD': 'new', 'object': f'line.{part}_line', 'phases': '3', 'bus1': f'{part}_bus.1.2.3', 'bus2': f'{part}_end.1.2.3', 'length': '1', 'units': 'kft'},
+                {'!CMD': 'new', 'object': f'load.{part}_load', 'bus1': f'{part}_end.1.2.3', 'phases': '3', 'kv': '2.4', 'kw': '100'})] + list(extra)
+    read = lambda *sources, **kwargs: model.Feeder(circuit(*sources, **kwargs), [])
+    # The own source alone, moved to its bus by an edit, needs nothing, and neither does one that has another Vsource beside it.
+    own = read(('edit', 'source', 'sub_bus', {}))
+    assert (own.source, own.otherSource, list(own.loads)) == ('sub_bus', None, ['sub_load']) and read(('edit', 'source', 'sub_bus', {}), ('new', 'far', 'far_bus', {})).source == 'sub_bus'
+    # One other Vsource, by its bus, in the circuit's spelling, also when a disabled one, one connected to nothing or one on
+    # the same bus is beside it, and when an edit gives it its bus.
+    one = read(('new', 'Sub', 'sub_bus', {}))
+    assert (one.source, one.otherSource, list(one.loads)) == ('sub_bus', ('Sub', 'sourcebus'), ['sub_load']), (one.source, one.otherSource)
+    for more in (('new', 'off', 'sub_end', {'enabled': 'no'}), ('new', 'far', 'far_bus', {})):
+        assert read(('new', 'sub', 'sub_bus', {}), more).otherSource == ('sub', 'sourcebus')
+    assert read(('new', 'sub', 'sub_bus', {}), ('new', 'spare', 'sub_end', {}), extra=[{'!CMD': 'disable', 'object': 'vsource.spare'}]).otherSource == ('sub', 'sourcebus')
+    assert read(('new', 'sub', 'sub_bus', {}), ('new', 'twin', 'sub_bus', {})).otherSource == ('sub and twin', 'sourcebus')
+    assert read(('new', 'sub', 'far_bus', {}), ('edit', 'sub', 'sub_bus', {})).source == 'sub_bus'
+    # Two on two buses are an error, and with none connected the error is the one for a source connected to nothing.
+    _raises('The circuit has 2 sources, the Vsources sub at sub_bus and sub2 at sub2_bus, and the model handles a circuit with one source', read, ('new', 'sub', 'sub_bus', {}), ('new', 'sub2', 'sub2_bus', {}),
+        parts=('sub', 'sub2'))
+    _raises(['The circuit\'s source bus "sourcebus"', 'is connected to no line or transformer'], read, ('new', 'far', 'far_bus', {}))
+
+
+def _testCommandRun(workDir):
+    ''' A full run of a circuit whose tie, line code and load are set by commands after their definitions gives the results of
+	the same circuit with them in the definitions. The tie, which a command disables, closes in the tie check and in the
+	second fault study, and the undergrounding of a span whose line code a command sets goes after that command. '''
+    cable = [{'!CMD': 'new', 'object': 'linecode.ug_3p', 'nphases': '3', 'r1': '0.2', 'x1': '0.2', 'units': 'mi'}, {'!CMD': 'new', 'object': 'linecode.other', 'nphases': '3', 'r1': '9', 'x1': '9', 'units': 'mi'}]
+    results = {}
+    for name in ('definitions', 'commands'):
+        later = name == 'commands'
+        tree = copy.deepcopy(SMALL_TREE)
+        at = next(i for i, ob in enumerate(tree) if ob['object'].startswith('line.'))
+        span, load = (next(ob for ob in tree if ob['object'] == full) for full in ('line.l_in', 'load.load_deep'))
+        tie = {**tree[at], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'yes' if later else 'no'}
+        if later:
+            span['linecode'], load['kw'] = 'other', '77'
+        tree = [{'!CMD': 'clear'}] + tree[:at] + cable + tree[at:] + [{**tree[at], 'object': 'line.l_cable', 'bus1': 'b1', 'bus2': 'b5', 'linecode': 'ug_3p'}, tie] + ([
+            {'!CMD': 'disable', 'object': 'line.tie_own'}, {'!CMD': 'edit', 'object': 'line.l_in', 'linecode': 'oh_3p'}, {'!CMD': 'edit', 'object': 'load.load_deep', 'kw': '10'}] if later else [])
+        loc = _prepared(f' with {name}', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,underground,b2,b3,\n'})
+        os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+        dss = workDir / 'commandrun.dss'
+        dssConvert.treeToDss(tree + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'})
+        results[name] = (data, _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (own, ownMethods, ownWarnings, _), (later, methods, warnings, written) = results['definitions'], results['commands']
+    assert all(own[key] == later[key] for key in ('reliabilityMetrics', 'expectedCosts', 'summary', 'outages', 'zoneTable', 'statistics', 'upgrades')) and methods == ownMethods and warnings == ownWarnings, (warnings, ownWarnings)
+    # The tie restores load_deep, so it closes in both, and the second study solves the circuit with it closed.
+    assert next(o for o in later['outages'] if o['outage_id'] == '1')['results']['Existing circuit']['customer_minutes'] < 3 * 300 and any('tie_own from src to b4 closed with' in line for line in methods)
+    codes = [line for line in written.splitlines() if 'line.l_in' in line and 'linecode=' in line]
+    assert [line.split('linecode=')[1].split()[0] for line in codes] == ['other', 'oh_3p', 'ug_3p'], codes
+
+
+def _testSourceVoltage():
+    ''' A bus with no transformer between it and the source has the source's voltage, its Vsource's basekv or the circuit
+	object's, so a feeder that starts at its distribution voltage runs. The bundled SMART-DS P1U 84 Bus is one, whose fuse on
+	a lateral with service transformers is sized by that voltage. '''
+    read = lambda *rows, drop=(): model.Feeder([{k: v for k, v in ob.items() if not (ob['object'].startswith('circuit.') and k in drop)} for ob in copy.deepcopy(SMALL_TREE)] + list(rows), [])
+    kv = lambda feeder: round(feeder.kvLineToNeutral('b3', 'W'), 6)
+    assert kv(read()) == round(12.47 / math.sqrt(3), 6) and kv(read({'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '4.16'})) == round(4.16 / math.sqrt(3), 6)
+    assert kv(read({'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '7.2', 'phases': '1'})) == 7.2
+    # Another Vsource that feeds the circuit gives its own, not the circuit object's.
+    assert kv(read({'!CMD': 'new', 'object': 'vsource.sub', 'bus1': 'src', 'basekv': '2.4'}, {'!CMD': 'edit', 'object': 'vsource.source', 'bus1': 'nowhere'})) == round(2.4 / math.sqrt(3), 6)
+    # Without a basekv, or below a transformer that gives no voltages, the circuit gives none.
+    _raises('W: the circuit gives no voltage at bus b3', read(drop=('basekv',)).kvLineToNeutral, 'b3', 'W')
+    _raises('W: the circuit gives no voltage at bus low', read({'!CMD': 'new', 'object': 'transformer.t1', 'phases': '3', 'buses': '[b4 low]'}).kvLineToNeutral, 'low', 'W')
+    loc = _prepared(' on SMART-DS P1U', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-04-05 10:00,2023-04-05 14:00,transformer.tr(r:p1udt1425-p1udt1425lv),service_transformer\n'}, 'SMART-DS P1U 84 Bus')
+    data = _run(loc, {'feederName1': 'SMART-DS P1U 84 Bus'}, cleared=('customers', 'customUserUpgrades'))
+    assert data['reliabilityMetrics']['existing']['saidi'] > 0 and data['expectedCosts']['existing']['materials'] == 2400
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+def _testSourceRun(workDir):
+    ''' A full run of a circuit that takes its power from another Vsource than OpenDSS's own gives the results of the same
+	circuit with its own source there, the tie check, the fault studies, the maps and the upgraded circuit file among them,
+	and its log names the source it took. The voltage bases leave out the unconnected source's, whose bus is not reported. '''
+    results = {}
+    for name, sources in (('own', [{'!CMD': 'edit', 'object': 'vsource.source', 'basekv': '12.47', 'bus1': 'src.1.2.3'}]), ('other', [{'!CMD': 'new', 'object': 'vsource.sub', 'basekv': '12.47', 'bus1': 'src.1.2.3'}])):
+        loc = _prepared(f' with its {name} source', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
+        os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+        tie = {**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}
+        tree = [{'!CMD': 'clear'}, {'!CMD': 'new', 'object': 'circuit.small'}] + sources + copy.deepcopy(SMALL_TREE[1:]) + [tie, {'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}]
+        dss = workDir / 'source.dss'
+        dssConvert.treeToDss(tree, str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'})
+        results[name] = (data, _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (own, ownMethods, ownWarnings, _), (other, methods, warnings, written) = results['own'], results['other']
+    assert all(own[key] == other[key] for key in ('reliabilityMetrics', 'expectedCosts', 'summary', 'outages', 'zoneTable', 'statistics', 'maps')) and warnings == ownWarnings, warnings
+    said = ' Its source is the Vsource sub at src, since OpenDSS\'s own source sits at sourcebus, which no line or transformer connects to.'
+    assert methods[0].endswith(said) and [line.replace(said, '') for line in methods] == ownMethods and 'vsource.sub' in written
 
 
 def _testGridlabd():
@@ -1592,6 +1912,10 @@ def _testOutages(feeder, workDir):
         recorded = pd.read_csv(bundledFile(fileName), dtype=str).drop_duplicates('outage_id').set_index('outage_id')['outage_end']
         assert [str(e.end) for e in outages] == [recorded[e.id] for e in outages], (fileName, [(e.id, str(e.end), recorded[e.id]) for e in outages if str(e.end) != recorded[e.id]])
     assert model.outageTableRows(feeder, outages[-1])[0] == [['lightning', '2025-11-28 07:57:00', '2025-11-28 12:14:43', 'l_2003_2004', 'overhead_line']], model.outageTableRows(feeder, outages[-1])[0]
+    # A record reads the same with its columns in any order, the order of the files made before OUTAGE_COLUMNS had the cause second among them.
+    pd.read_csv(bundledFile(model.TEST_OUTAGES), dtype=str)[['outage_id', 'component_name', 'component_type', 'outage_start', 'outage_end', 'cause']].to_csv(workDir / 'outages_reordered.csv', index=False)
+    reordered = model.HistoryRecord(workDir / 'outages_reordered.csv').outages(feeder, [])
+    assert [vars(e) for e in reordered] == [vars(e) for e in model.HistoryRecord(bundledFile(model.TEST_OUTAGES)).outages(feeder, [])]
     # Every rule, on small records.
     def recordRows(rows, warnings=None, source=None, circuit=None):
         pd.DataFrame([{**dict.fromkeys(model.OUTAGE_COLUMNS, ''), **row} for row in rows], columns=list(model.OUTAGE_COLUMNS)).to_csv(workDir / 'outages_test.csv', index=False)
@@ -2226,7 +2550,7 @@ def _testTopology(feeder, heavy):
     assert abs(t.lateralAmps('line.l_3107_3140') - kw / (7.9677 * model.LATERAL_POWER_FACTOR)) < 1e-9 and 12 < t.lateralAmps('line.l_3107_3140') < 13
     assert abs(t.lateralAmps('line.l_1006_1007') - feeder.loads['load_1007']['peak_kw'] / (7.9677 * model.LATERAL_POWER_FACTOR * 2)) < 1e-9 and max(t.lateralAmps(h) for h in heads) < model.FUSE_MAX_AMPS
     assert abs(heavy.topology().lateralAmps('line.l_3107_3108') - 5 * t.lateralAmps('line.l_3107_3108')) < 1e-9 and heavy.topology().lateralAmps('line.l_3107_3108') > model.FUSE_MAX_AMPS
-    _raises('W: the circuit gives no voltage at bus eq_source_bus', feeder.kvLineToNeutral, 'eq_source_bus', 'W')
+    assert abs(feeder.kvLineToNeutral('eq_source_bus', 'W') - 69 / math.sqrt(3)) < 1e-9
     # The series and placement exclusions (Feeder.deviceConflict). No path holds more than four breakers, reclosers and fuses,
     # the service transformer's fuse included. Below breaker cb_301, two reclosers leave room for nothing more above a service
     # transformer, of either kind and above or below them, a sectionalizer or a switch is not counted, and a fuse on the
@@ -2393,16 +2717,20 @@ def _testCandidates(feeder, tied, heavy, customers, outages, workDir):
         costs)[0]
     assert [(type(m).__name__, m.unitCost, m.costRow) for m in cableRemote.upgrades] == [('TieRemoteControl', 67000.0, 'switch_remote_control_pad_mounted')] and cableTie.padMounted('line.tie_2026_3001')
     assert model.partLine(cableTie, cableRemote, cableRemote.upgrades[0]) == 'Remote control at the pad-mounted switch at tie_2026_3001' and not tied.padMounted('line.tie_2026_3001')
-    # The bundled custom user upgrades file holds two rows in the six columns, trimming of the six overhead spans from bus3030 to
-    # bus3053 on the backbone of feeder 3 and a recloser on l_3030_3035, which share that span, a pair that does not conflict.
-    # At the bundled default prices they cost $6,300 and $40,000, with no warning. A file in any other columns stops with the
+    # The bundled custom user upgrades file holds three rows in the six columns, trimming of the six overhead spans from bus3030 to
+    # bus3053 on the backbone of feeder 3 and a recloser on l_3030_3035, which share that span, a pair that does not conflict, and
+    # a generator at load_3056. At the bundled default prices the first two cost $6,300 and $40,000, and the third has its own
+    # $9,000, split over its three parts by their default prices, with no warning. A file in any other columns stops with the
     # error that names them.
     quiet = []
     bundled = model.readCandidates(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES), feeder, model.parseCosts(bundledFile(model.DEFAULT_COSTS)), warnings=quiet)
     assert list(pd.read_csv(bundledFile(model.DEFAULT_CUSTOM_USER_UPGRADES)).columns) == list(model.CUSTOM_USER_UPGRADE_COLUMNS) and quiet == [] and [(o.name, round(o.upfront(), 2), o.rule) for o in bundled] == [
-        ('custom user upgrade 1', 6300.0, 'Vegetation trimming from the custom user upgrades file.'), ('custom user upgrade 2', 40000.0, 'A recloser from the custom user upgrades file.')]
+        ('custom user upgrade 1', 6300.0, 'Vegetation trimming from the custom user upgrades file.'), ('custom user upgrade 2', 40000.0, 'A recloser from the custom user upgrades file.'),
+        ('custom user upgrade 3', 9000.0, 'A generator, with a transfer switch and a disconnect, from the custom user upgrades file.')]
     assert bundled[0].upgrades[0].components == [f'line.{s}' for s in ('l_3030_3035', 'l_3035_3036', 'l_3036_3037', 'l_3037_3038', 'l_3038_3039', 'l_3039_3053')] and bundled[0].upgrades[0].quantity() == 1260
     assert [(m.kind, m.component, m.costRow) for m in bundled[1].upgrades] == [('recloser', 'line.l_3030_3035', 'recloser_3_phase')]
+    assert [(m.kind, m.component, m.costRow, round(m.upfront(), 2)) for m in bundled[2].upgrades] == [('generator', 'load_3056', None, 8242.94), ('islanding_switch', 'load_3056', None, 587.65),
+        ('generator_disconnect', 'load_3056', None, 169.41)] and bundled[2].upgrades[0].kw == 4
     assert model.CUSTOM_USER_UPGRADE_COLUMNS == ('upgrade_id', 'description', 'upgrade', 'bus1', 'bus2', 'up_front_cost')
     _raises('Custom user upgrades file custom_user_upgrades_test.csv must have exactly the columns upgrade_id, description, upgrade, bus1, bus2, up_front_cost. Missing: up_front_cost. '
         'Not read by the model: component_name, length_ft', model.readCandidates, _written(workDir / 'custom_user_upgrades_test.csv', 'upgrade_id,description,upgrade,component_name,bus1,bus2,'
@@ -3423,22 +3751,28 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # (weighted), though the outage goes one way there. A run that proposes nothing reads the existing circuit on that tab,
     # the same total with (actual).
     trunkMinutes = evaluator.existingResult().outageRows.at['t', 'customer_minutes']
-    assert trunkMinutes > 0 and model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), False, 5.0) == f'{model.timeWords(trunkMinutes)} (actual)'
-    assert model.outageTotal(trunk, evaluator.existingResult(), trimmedResult, True, 5.0) == f'{model.timeWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)} (weighted)'
+    assert trunkMinutes > 0 and model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), False, 5.0) == f'{model.hoursWords(trunkMinutes)} (actual)'
+    assert model.outageTotal(trunk, evaluator.existingResult(), trimmedResult, True, 5.0) == f'{model.hoursWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)} (weighted)'
     assert not model.goesMoreThanOneWay(trunk, trimmedResult, 5.0) and not model.goesMoreThanOneWay(trunk, evaluator.existingResult(), 5.0)
-    assert model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), True, 5.0) == f'{model.timeWords(trunkMinutes)} (actual)'
-    # A total that reads 0 s on the Upgraded circuit tab reads (actual) whatever made it 0. A 2-minute tree outage of the same
+    assert model.outageTotal(trunk, evaluator.existingResult(), evaluator.existingResult(), True, 5.0) == f'{model.hoursWords(trunkMinutes)} (actual)'
+    # How a tab's total comes about (outageCalculation), one line on the existing circuit, whose sum is the tab's total, and a
+    # line more where the outage happens less often.
+    onExisting, onUpgraded = (model.outageCalculation(trunk, evaluator.existingResult(), result, 5.0) for result in (evaluator.existingResult(), trimmedResult))
+    assert len(onExisting) == 1 and re.fullmatch(r'\d+ customers? x \d+\.\d\d h( \+ \d+ customers? x \d+\.\d\d h)* = ' + re.escape(model.hoursWords(trunkMinutes)), onExisting[0]), onExisting
+    assert len(onUpgraded) == 2 and onUpgraded[1] == f'x 75% as often as on the existing circuit = {model.hoursWords(trimmedResult.outageRows.at["t", "customer_minutes"] * ratio)}', onUpgraded
+    assert [model.hoursWords(m) for m in (0, 6, 650, 39922, 400000)] == ['0.0 h', '0.1 h', '10.8 h', '665.4 h', '6,666.7 h'] and model.hoursWords(295.72, 2) == '4.93 h'
+    # A total under half a second on the Upgraded circuit tab reads (actual) whatever made it so. A 2-minute tree outage of the same
     # span happens 75% as often under the trim and leaves momentary interruptions alone, and with a Trimming Effectiveness of
     # 1 - 1e-7 the outage of trunk happens a ten-millionth as often, which weights its total under half a second.
     brief = model.Outage('b', 'line.l_3030_3035', 2, 'vegetation', 1.0, 'test')
     briefEvaluator = model.Evaluator(feeder, customers, [brief], zones, costs, 0.07, 20)
     briefResult = briefEvaluator.evaluate(trim, details=True)
     assert abs(model.frequencyRatio(brief, briefEvaluator.existingResult(), briefResult) - 0.75) < 1e-12 and briefResult.outageRows.at['b', 'customer_minutes'] == 0 < briefResult.outageRows.at['b', 'momentary_customers']
-    assert model.outageTotal(brief, briefEvaluator.existingResult(), briefResult, True, 5.0) == '0 s (actual)'
+    assert model.outageTotal(brief, briefEvaluator.existingResult(), briefResult, True, 5.0) == '0.0 h (actual)' and model.outageCalculation(brief, briefEvaluator.existingResult(), briefResult, 5.0) == ['No customer has a sustained interruption.']
     rare = model.Evaluator(feeder, customers, [trunk], zones, costs, 0.07, 20, effectiveness={**model.effectivenessShares(), 'vegetation': {'vegetation': 1 - 1e-7}})
     rareResult = rare.evaluate(trim, details=True)
     rareMinutes = rareResult.outageRows.at['t', 'customer_minutes'] * model.frequencyRatio(trunk, rare.existingResult(), rareResult)
-    assert 0 < rareMinutes < 0.5 / 60 and 0 < model.frequencyRatio(trunk, rare.existingResult(), rareResult) < 1e-6 and model.outageTotal(trunk, rare.existingResult(), rareResult, True, 5.0) == '0 s (actual)'
+    assert 0 < rareMinutes < 0.5 / 60 and 0 < model.frequencyRatio(trunk, rare.existingResult(), rareResult) < 1e-6 and model.outageTotal(trunk, rare.existingResult(), rareResult, True, 5.0) == '0.0 h (actual)'
     trimmed, specials = model.restorationColoring(feeder, customers, [trunk], trimmedResult, evaluator.existingResult(), True, 5.0, {})
     trimmed = trimmed.set_index('name')
     assert specials == {}
@@ -3480,7 +3814,11 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # switched on at equal minutes. A load that waits for the repair in one case reads until repair however short its time,
     # and a load switched back on in one case and momentary in the others reads until switched on below the threshold.
     assert model.restorationWords(5.0, {'momentary': 1.0}, 5.0) == ('5 min or less', (5.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 0.5) == ('30 s or less', (0.5, 0, 0.0))
-    assert model.restorationWords(0.2, {'momentary': 1.0}, 1.0) == ('60 s or less', (1.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 2.5) == ('3 min or less', (3.0, 0, 0.0))
+    assert model.restorationWords(0.2, {'momentary': 1.0}, 1.0) == ('1 min or less', (1.0, 0, 0.0)) and model.restorationWords(0.2, {'momentary': 1.0}, 2.5) == ('150 s or less', (2.5, 0, 0.0))
+    # The threshold reads exactly, where every other time is rounded.
+    assert [model.thresholdWords(m) for m in (5.0, 1.0, 0.0, 60.0, 200 / 60, 3.33, 0.5, 59.5)] == ['5 min', '1 min', '0 min', '60 min', '200 s', '199.8 s', '30 s', '3,570 s'] and model.timeWords(200 / 60) == '3 min'
+    exact = model.restorationWords(2.0, {'momentary': 1.0}, 200 / 60)
+    assert exact[0] == '200 s or less' and model.restorationWords(3.0, {'switched': 1.0}, 200 / 60)[1] < exact[1] < model.restorationWords(4.0, {'switched': 1.0}, 200 / 60)[1]
     assert model.restorationWords(240.0, {'repair': 1.0}, 5.0) == ('Out 4.0 h, until repair', (240.0, 2, 0.0)) and model.restorationWords(59.6, {'switched': 1.0}, 5.0) == ('Out 60 min, until switched on', (60.0, 1, 0.0))
     assert model.restorationWords(0.5, {'switched': 0.1, 'momentary': 0.9}, 5.0) == ('Out 30 s, until switched on', (0.5, 1, 0.0)) and model.restorationWords(1.0, {'repair': 0.2, 'switched': 0.8}, 5.0) == ('Out 60 s, until repair', (1.0, 2, 0.0))
     assert model.restorationWords(60.0, {'repair': 1.0}, 5.0)[1] > model.restorationWords(60.0, {'switched': 1.0}, 5.0)[1] > model.restorationWords(60.0, {'momentary': 1.0}, 60.0)[1]
@@ -3582,8 +3920,8 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     assert [model.frequencyNote(outage, base, buried) for outage in storms] == [None, 'On the upgraded circuit outage 9 no longer happens.'] and list(existing.columns) == list(upgraded.columns)
     # Outage 9's total on the Upgraded circuit tab reads 0 s with (actual), since it no longer happens, and outage 8, as often
     # as before, one way and as costly, reads the Existing circuit tab's total.
-    assert model.frequencyRatio(storms[1], base, buried) == 0 and model.outageTotal(storms[1], base, buried, True, 5.0) == '0 s (actual)' != model.outageTotal(storms[1], base, base, False, 5.0)
-    assert model.outageTotal(storms[0], base, buried, True, 5.0) == model.outageTotal(storms[0], base, base, False, 5.0) != '0 s (actual)'
+    assert model.frequencyRatio(storms[1], base, buried) == 0 and model.outageTotal(storms[1], base, buried, True, 5.0) == '0.0 h (actual)' != model.outageTotal(storms[1], base, base, False, 5.0)
+    assert model.outageTotal(storms[0], base, buried, True, 5.0) == model.outageTotal(storms[0], base, base, False, 5.0) != '0.0 h (actual)'
     assert upgraded['Outage 9 (time out)'].to_dict() == {name: model.FAILURE_PREVENTED if name == 'l_2026_2027' else '' for name in upgraded.index} and existing.at['l_2026_2027', 'Outage 9 (time out)'] == model.FAILED_COMPONENT
     assert upgraded.at['l_2027_2032', 'Outage 8 (time out)'] == upgraded.at['l_2026_2027', 'Outage 8 (time out)'] == model.FAILED_COMPONENT
     assert buriedSpecials == {model.FAILURE_PREVENTED: {'failed': False, 'colors': ['#566eee']}} and model.EQUIPMENT_COLORS['underground'] == '#566eee'
@@ -3624,7 +3962,7 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # The tie cuts outage A's customer-minutes, so it is credited on it. Outage A happens as often as before and goes one way,
     # the far end's two interruptions each in its one way, so its total on the Upgraded circuit tab reads (actual).
     assert tied.outageRows.at['A', 'customer_minutes'] < evaluator.existingResult().outageRows.at['A', 'customer_minutes'] and not model.goesMoreThanOneWay(first, tied, 5.0)
-    assert model.outageTotal(first, evaluator.existingResult(), tied, True, 5.0) == f'{model.timeWords(tied.outageRows.at["A", "customer_minutes"])} (actual)'
+    assert model.outageTotal(first, evaluator.existingResult(), tied, True, 5.0) == f'{model.hoursWords(tied.outageRows.at["A", "customer_minutes"])} (actual)'
     # A momentary outage at the far end of a tie blinks the loads the tie restored too, for its own length, credited to the
     # outage whose tie restored them. With the tests' tie remote controlled (TEST_REMOTE_TIE) a 300-minute fault on
     # l_2003_2004 brings the 37 loads below cb_202 back in 4 minutes, and a 3-minute outage on l_3030_3040 an hour later
@@ -3680,7 +4018,7 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     # The outage happens as often as before and goes two ways on the upgraded circuit, so its total there is an average over
     # the ways and reads (weighted).
     assert model.goesMoreThanOneWay(twoWay, twoWayResult, 5.0) and model.outageTotal(twoWay, twoWayEvaluator.existingResult(), twoWayResult, True, 5.0) == (
-        f'{model.timeWords(twoWayResult.outageRows.at["w", "customer_minutes"])} (weighted)')
+        f'{model.hoursWords(twoWayResult.outageRows.at["w", "customer_minutes"])} (weighted)')
     # A load on a generator in an outage that happens less often, which no bundled run has. The civic generator carries
     # load_3132 through the 240-minute tree outage of trunk, and the trim makes the outage happen 75% as often. On the
     # Upgraded circuit tab its time fed is weighted as every time there, 0.75 x 239.8 minutes, 3.0 h, where the Existing
@@ -3784,6 +4122,89 @@ def _testEvaluator(feeder, customers, history, candidates, zones, costs, beyond,
     assert [(row['step'], row['option'], row['replaced'], row['verdict']) for row in swapSearch.log if row['step'] == 2] == [(2, 'fuse', '', 'skipped: already chosen'), (2, 'recloser', 'fuse', 'accepted')]
     # The swap search's picks: the recloser entered at step 2 in place of the fuse of step 1.
     assert [(pick['option'].name, pick['step'], pick['replaced'], pick['replaced_step']) for pick in swapSearch.picks] == [('recloser', 2, 'fuse', 1)] and [s['replaced_step'] for s in steps] == [None, 1]
+
+
+def _testRoundedTimes(feeder, customers):
+    ''' A time or a length that equals a limit does not pass it because floats round its sum (isOver, Evaluator._endOf), and one a
+	microsecond past the limit does. The limits are the Momentary Threshold, the hours of the outage credit, a generator's quarter
+	hours of fuel, the hour it starts in and the other times of a group of overlapping outages. '''
+    microsecond, day, load = 1 / 6e7, pd.Timestamp('2024-03-01 00:00'), 'load_3035'
+    span, below, loads2 = 'line.l_3030_3035', feeder.loadsBelowElement('line.l_3030_3035'), len(feeder.loadsBelowElement('line.cb_201'))
+    assert load in below
+    minutesTo = lambda start: (start - day).total_seconds() / 60
+    costs = model.buildCosts({**model.readInputs(model.defaultInputs()), 'outageCreditPerCustomer': 10.0}, customers, feeder)
+    generator = model.BackupDER('generator', 'generator', load, 1000, 0, 20, 0, feeder, kw=50, fuelGal=100)
+    def evaluated(outages, threshold=5.0, engine=None, upgrades=(), coverage=None):
+        made = [model.Outage(i, element, minutes, 'equipment', 1.0, 'history', start=start) for i, element, start, minutes in outages]
+        evaluator = model.Evaluator(feeder, customers, model.OutageSet(made), engine or DownstreamExtent(feeder, momentaryMinutes=threshold), costs, settings={'momentaryMinutes': threshold})
+        evaluator.backup.coverage = coverage or evaluator.backup.coverage
+        return evaluator.details(evaluator.evaluate(model.UpgradeSet('generator', list(upgrades))) if upgrades else evaluator.existingResult())
+    counts = lambda result: tuple(round(result.totals[key] * customers.total, 6) for key in ('saifi', 'maifi'))
+    # Every record below has an outage of the whole of feeder 2 for 60 days, and the others, on feeder 3, lie within it.
+    long = ('long', 'line.cb_201', day, 86400.0)
+    starts = [day + pd.Timedelta(seconds=401 * k + 1) for k in range(200)]
+    for threshold in (200 / 60, 5.0):
+        # The timeline makes some of 200 outages of the threshold's length longer than it.
+        assert any((minutesTo(start) + threshold) - minutesTo(start) > threshold for start in starts)
+        record = lambda minutes: [long] + [(str(k), span, start, minutes) for k, start in enumerate(starts)]
+        exact, longer = evaluated(record(threshold), threshold), evaluated(record(threshold + microsecond), threshold)
+        assert counts(exact) == (loads2, 200 * len(below)) and counts(longer) == (loads2 + 200 * len(below), 0), (threshold, counts(exact), counts(longer))
+        # The tables made of the lengths count them alike.
+        assert [round(model.loadIndices(exact, feeder, threshold)[key].sum(), 6) for key in ('interruptions', 'momentary')] == [loads2, 200 * len(below)]
+        assert model.loadInterruptions(exact, threshold)['sustainedRate'].sum() == loads2 and exact.ends['0'][load] == {'momentary': 1.0}
+        # A generator does not start for one of exactly the threshold.
+        backed = evaluated(record(threshold), threshold, upgrades=[generator])
+        assert not any(backed.fed[str(k)] for k in range(200)) and backed.totals['fuel_gallons'] == 0
+        # What is left of an outage once the cover of whole hours ends counts the same way, beside the momentary takeover.
+        for hours in range(1, 25):
+            for extra, expected in ((0.0, (len(below) - 1, 2)), (microsecond, (len(below), 1))):
+                left = evaluated([('1', span, day, hours * 60.0 + threshold + extra)], threshold, upgrades=[generator], coverage=lambda *args: [(1.0, hours * 60.0, 1.0)])
+                assert counts(left) == expected, (threshold, hours, extra, counts(left))
+    # 1.1 and 2.2 minutes of switching are 3.3 minutes, though the floats' sum is above 3.3, and the generator does not start.
+    class Switched(model.ExtentEngine):
+        def status(self, outage, state):
+            return model.LoadStatus.fromMinutes({load: 1.1 + 2.2})
+    assert 1.1 + 2.2 > 3.3
+    for upgrades in ((), (generator,)):
+        switched = evaluated([('1', span, day, 60.0)], 3.3, engine=Switched(), upgrades=upgrades)
+        assert counts(switched) == (0, 1) and switched.interruptions['minutes'].tolist() == [3.3] and switched.totals['fuel_gallons'] == 0
+    # An outage of exactly 24 hours earns no credit after 24 hours, and a longer one does.
+    credited = [day + pd.Timedelta(seconds=90401 * k + 1) for k in range(40)]
+    assert any((minutesTo(start) + 1440) - minutesTo(start) > 1440 for start in credited)
+    for extra, dollars in ((0.0, 0.0), (microsecond, 10.0 * len(below))):
+        rows = evaluated([long] + [(str(k), span, start, 1440 + extra) for k, start in enumerate(credited)]).outageRows
+        assert all(abs(rows.at[str(k), 'credit_cost'] - dollars) < 1e-9 for k in range(40)), (extra, rows['credit_cost'].tolist())
+    # A generator burns the fuel of the quarter hours it runs, an outage of 90 minutes alone and in a group, and two of 45 minutes.
+    burned = lambda outages: evaluated(outages, upgrades=[generator]).totals['fuel_gallons']
+    fuel = burned([('1', span, day, 90.0)])
+    rounded = [start for start in starts if (minutesTo(start) + 90) - minutesTo(start) > 90]
+    assert fuel > 0 and len(rounded) > 2 and all(abs(burned([long, ('1', span, start, 90.0)]) - fuel) < 1e-9 for start in rounded[:3])
+    halves = [start for start in starts if (minutesTo(start) + 45) - minutesTo(start) > 45]
+    assert halves and all(abs(burned([long, ('1', span, start, 45.0), ('2', span, start + pd.Timedelta(minutes=90), 45.0)]) - fuel) < 1e-9 for start in halves[:3])
+    # It runs from the hour its outage starts in, though the sum of the times falls a billionth of a second short of the hour.
+    asked, at = [], pd.Timestamp('2024-05-01 10:00')
+    def recorder(system, loads, outMinutes, startHour=None, outWhen=None):
+        asked.append(startHour)
+        return [(1.0, outMinutes, 1.0)]
+    firsts = [at - pd.Timedelta(seconds=401 * k + 1) for k in range(200)]
+    short = [first for first in firsts if first + pd.Timedelta(minutes=(at - first).total_seconds() / 60) < at]
+    for first in short[:3]:
+        evaluated([('long', 'line.cb_201', first, 1440.0), ('1', span, at, 90.0)], upgrades=[generator], coverage=recorder)
+    assert short and set(asked) == {model._hourOfYear(at)}, asked
+    # Two outages that touch, in one group since the long one overlaps both, are one interruption.
+    apart = [start for start in starts if minutesTo(start) + 1234 / 60 < minutesTo(start + pd.Timedelta(seconds=1234))]
+    for start in apart[:3]:
+        touching = evaluated([long, ('1', span, start, 1234 / 60), ('2', span, start + pd.Timedelta(seconds=1234), 60.0)])
+        assert counts(touching) == (loads2 + len(below), 0), counts(touching)
+    # A load a tie restores in outage 1 is not out again when the tie's far end goes out just as outage 1 is repaired.
+    class Tied(model.ExtentEngine):
+        def status(self, outage, state):
+            return model.LoadStatus([(load, 0.0, 20.0)], tieFar={load: 'far'}) if outage.id == '1' else model.LoadStatus(vertexOut={'far': outage.minutes} if outage.id == '2' else {})
+    late = [start for start in starts if minutesTo(start) + 1234 / 60 > minutesTo(start + pd.Timedelta(seconds=1234))]
+    for start in late[:3]:
+        restored = evaluated([long, ('1', span, start, 1234 / 60), ('2', span, start + pd.Timedelta(seconds=1234), 60.0)], engine=Tied())
+        assert restored.interruptions['minutes'].round(6).tolist() == [20.0] and not any('far end out' in note for note in restored.notes), (restored.interruptions, restored.notes)
+    assert apart and late
 
 
 def _testEffects(feeder, tied, customers, history, candidates, zones, costs, beyond, workDir):
@@ -4341,10 +4762,19 @@ def _testSearchRules(feeder, customers, history, candidates, zones, costs, remot
     unlimited = model.GreedySearch(installed=[idle, automatedTie, spare])
     model.search(unlimited, trunkEvaluator, [])
     assert [c.name for c in unlimited.installed] == ['Idle trim', 'custom user upgrade 1', 'Spare tie'] and unlimited.leftOut == []
+    # The ones that went in under the floor are kept for the run's warnings with what they save and cost, in the order they went in,
+    # and one that is left out is not. One whose ratio is the floor itself reaches it, as an option of the search does.
+    assert [(option.name, gain) for option, gain, _ in picking.underFloor] == [('Idle trim', 0)] and abs(picking.underFloor[0][2] - idle.annualCost(0.07)) < 1e-9
+    assert [option.name for option, _, _ in unlimited.underFloor] == ['Idle trim', 'Spare tie']
+    ratio = model.GreedySearch.marginal(trunkEvaluator.existingResult().totals, trunkEvaluator.evaluate(model.UpgradeSet('tie', automatedTie.upgrades)).totals)[3]
+    for floor, under in ((ratio, []), (math.nextafter(ratio, math.inf), ['custom user upgrade 1'])):
+        exact = model.GreedySearch(floor=floor, installed=[automatedTie])
+        model.search(exact, trunkEvaluator, [])
+        assert ratio > 1 and [option.name for option, _, _ in exact.underFloor] == under, (ratio, floor)
     # A Budget no custom user upgrade fits leaves them all out, and the search then adds nothing that costs anything.
     none = model.GreedySearch(budget=1000, installed=[automatedTie, spare])
     model.search(none, trunkEvaluator, [])
-    assert none.installed == [] and [c.name for c in none.leftOut] == ['custom user upgrade 1', 'Spare tie'] and none.chosen == []
+    assert none.installed == [] and [c.name for c in none.leftOut] == ['custom user upgrade 1', 'Spare tie'] and none.chosen == [] and none.underFloor == []
     guarded = model.GreedySearch(floor=0.001, installed=[automatedTie])
     kept = model.search(guarded, tieEvaluator, [tie])[0]
     assert [(row['option'], row['verdict'], row['detail']) for row in guarded.log] == [(tie.name, 'skipped: tie rule', 'cannot be swapped for custom user upgrade 1')] and kept[0].portfolio.upgrades == automatedTie.upgrades
@@ -4629,7 +5059,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert 'keep' in reasons[0]['4'] and reasons[1]['4'] == {'prevent'}, reasons
     assert [model.ordinalWord(n) for n in (1, 2, 10, 11, 12, 13, 21, 22, 23, 101, 111)] == ['First', 'Second', 'Tenth', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']
     assert model.reasonText({'sooner', 'keep', 'lessOften'}) == 'by making the outage happen less often and by keeping more loads energized during the outage and by restoring loads sooner during the outage'
-    # The Customer outage cost reductions by upgrade table on the two has a row for each outage of each upgrade, by outage ID and on one
+    # The Annual cost reduction by upgrade table on the two has a row for each outage of each upgrade, by outage ID and on one
     # outage by turn, an upgrade's parts the same in each of its rows, each part its line alone, the later upgrade's remaining
     # cost the outage's whole cost less the earlier one's credit, and a Total row with the count of the upgrades and the
     # upgraded circuit's customers' cost, whose description the page writes.
@@ -4657,7 +5087,7 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert {r['placement_rule'] for r in fileRows if r['option'] == fuse.name} == {'A fuse at the head of a lateral.'} and {r['placement_rule'] for r in fileRows if r['option'] == underground.name} == {'Covers the whole lateral that holds a failed span.'}
     # The table has one title with a record and with failure rates (AVOIDED_COST_TITLE), which the page writes, so the table
     # holds none, and with failure rates it has a row for each upgrade with all of its outages together.
-    assert set(table) == {'rows', 'none', 'total', 'byUpgrade'} and not table['byUpgrade'] and model.AVOIDED_COST_TITLE == 'Customer outage cost reductions by upgrade'
+    assert set(table) == {'rows', 'none', 'total', 'byUpgrade'} and not table['byUpgrade'] and model.AVOIDED_COST_TITLE == 'Annual cost reduction by upgrade'
     ratedTable = model.avoidedCostTable(feeder, list(history), options, saved, fuel, reasons, base, both, byUpgrade=True)[0]
     rated = ratedTable['rows']
     assert set(ratedTable) == set(table) and ratedTable['byUpgrade'] and (ratedTable['none'] is None or ratedTable['none']['lines'] is None)
@@ -4695,12 +5125,12 @@ def _testPageTables(feeder, customers, history, zones, costs):
     withGenerators = model.methodsNotes(model.readInputs(model.defaultInputs()), {'momentaryMinutes': 5.0}, 0.07, generators=True, restorationNotes=['A.', 'B.'])
     assert len(withGenerators['generatorLoads']) == 1 and withGenerators['restorationMap'] == ['A.', 'B.']
     lines = model.noteLines(withGenerators)
-    assert lines[0] == 'Customer NPV vs. utility NPV chart. ' + withGenerators['npvChart'][0] and lines[-2:] == ['Bill of materials table. ' + note for note in withGenerators['billOfMaterials']]
-    assert lines[-11:-9] == ['Outage log table. ' + note for note in withGenerators['outages']] and len(lines) == sum(len(notes) for notes in withGenerators.values())
-    assert lines[-13:-11] == ['Outage timeline chart. ' + withGenerators['timeline'][0], 'Outages by cause and Outages by failed component type tables. ' + withGenerators['statistics'][0]]
+    assert lines[0] == 'NPV chart. ' + withGenerators['npvChart'][0] and lines[-2:] == ['Bill of materials table. ' + note for note in withGenerators['billOfMaterials']]
+    assert lines[-14:-9] == ['Outage log table. ' + note for note in withGenerators['outages']] and len(lines) == sum(len(notes) for notes in withGenerators.values())
+    assert lines[-16:-14] == ['Outage timeline chart. ' + withGenerators['timeline'][0], 'Outages by cause and Outages by failed component type tables. ' + withGenerators['statistics'][0]]
     assert lines[-9] == 'Generator-supported loads table. ' + withGenerators['generatorLoads'][0]
     ratesNotes = model.methodsNotes(model.readInputs({**model.defaultInputs(), 'outageSource': 'rates'}), {'momentaryMinutes': 5.0}, 0.07)
-    assert ratesNotes['timeline'] == [] and len(ratesNotes['outages']) == 3 and ratesNotes['outages'][1].startswith('An underground failure that happens only once its span is undergrounded')
+    assert ratesNotes['timeline'] == [] and len(ratesNotes['outages']) == 6 and ratesNotes['outages'][1].startswith('An underground failure that happens only once its span is undergrounded')
     assert ['Restoration times map. A.', 'Restoration times map. B.'] == [line for line in lines if line.startswith('Restoration times map. ')]
     _raises('not as NOTE_NAMES keys them', model.noteLines, {key: notes for key, notes in withGenerators.items() if key != 'outages'})
     # A time that stands alone reads by one rule, at most 60 s in whole seconds, then at most 120 min in whole minutes, and
@@ -4717,10 +5147,11 @@ def _testPageTables(feeder, customers, history, zones, costs):
     assert tips['momentary'] == 'What interruptions up to the Momentary Threshold (5 min in this run) cost the customers a year.'
     assert tips['materials'] == 'The parts for each component that fails in a sustained outage, priced by the Materials per Repair of its type.'
     oneMinute = model.costTooltips(model.readInputs({**model.defaultInputs(), 'momentaryMinutes': '1'}))
-    assert '(60 s in this run)' in oneMinute['sustained'] and '(60 s in this run)' in oneMinute['momentary'] and all(oneMinute[key] == tips[key] for key in list(tips)[2:])
+    assert '(1 min in this run)' in oneMinute['sustained'] and '(1 min in this run)' in oneMinute['momentary'] and all(oneMinute[key] == tips[key] for key in list(tips)[2:])
     npvTips = model.npvTooltips(model.readInputs(model.defaultInputs()))
     assert list(npvTips) == ['customer', 'utility'] and all(list(texts) == ['avoided', 'analysisPeriodCosts', 'npv'] for texts in npvTips.values())
     assert npvTips['customer']['avoided'] == 'The customers\' outage costs that the circuit upgrades avoid over 20 years, in today\'s dollars. Negative when the costs rise.'
+    assert all(_plainTip(text) for text in list(tips.values()) + [text for texts in npvTips.values() for text in texts.values()])
     assert model.npvTooltips(model.readInputs({**model.defaultInputs(), 'analysisYears': '1'}))['utility']['analysisPeriodCosts'].endswith(' cost the utility over 1 year, in today\'s dollars.')
     # The pie has a type for each costs row, so two three-phase reclosers are one slice and a single-phase one another,
     # a generator with its islanding switch and disconnect one slice, and a custom part priced by its own costs a type of its own.
@@ -4850,6 +5281,59 @@ def _prepared(name, files=None, circuit=None):
     return loc
 
 
+# The restoration times map's note on its table's explanations, with a record of outages.
+EXPLANATION_NOTE = 'Outage time explanation in the table under the map says why the outage went as it did on the tab\'s circuit, as in the Outage log.'
+
+
+def _explanationsAgree(data):
+    ''' The Outage time explanation of every outage of a run on each circuit against the numbers the run reports, read from the
+	text alone. It names the device that clears the fault, its loads without power for longer than the Momentary Threshold are
+	the customers out, the loads an island carries through the outage are the ones that loads_carried_by_island lists, an island
+	that gives no cover carries none of its loads, and the outage happens less often exactly when the text says so. The counts of
+	an outage that can go more than one way are weighed by the ways' shares. Returns how many explanations it checked. '''
+    word = lambda text: 1 if text == 'its load' else int(re.search(r'[\d,]+', text).group().replace(',', ''))
+    lasting = re.compile(r'([\d,]+) (?:other )?loads?(?: \([^)]*\))? (?:(?:is|are) out until the repair|(?:comes? back after|(?:is|are) out for) ([\d.,]+) (s|min|h))')
+    # A load that switching brings back within the Momentary Threshold is no customer out.
+    long = lambda time, unit: not unit or float(time.replace(',', '')) * {'s': 1 / 60, 'min': 1, 'h': 60}[unit] > data['settings']['momentaryMinutes']
+    own = r'(its load|its [\d,]+ loads|[\d,]+ of its [\d,]+ loads)'
+    islands = {row['island_name'] for row in data['islandLoads']}
+    existing, checked = data['portfolioNames'][0], 0
+    for outage in data['outages']:
+        for name in data['portfolioNames']:
+            row = outage['results'][name]
+            text, before = row['outage_time_explanation'], outage['results'][existing]['weight']
+            what = (outage['outage_id'], name, text)
+            assert text and not re.search(r'OpenDSS|IEEE|ANSI|NFPA| = | x |None|nan\b|  ', text), what
+            checked += 1
+            lessOften = 'as often as before' in text or 'no longer happens' in text
+            assert lessOften == (row['weight'] < before) or abs(row['weight'] - before) <= 1e-4, what
+            if 'no longer happens' in text or 'so the outage does not happen.' in text:
+                assert row['weight'] == 0, what
+                continue
+            assert all('he source ' in text if device == 'source' else device in text for device in row['device'].split(', ') if device), what
+            ways = [(float(share) / 100, way) for share, way in re.findall(r'In ([\d.e-]+)% of the cases: (.*?)(?= In [\d.e-]+% of the cases:|$)', text)] or [(1.0, text)]
+            # A generator or an island whose hours depend on when an outage without a date starts has no one count.
+            if 'the outage can start in' in text or 'by the hour the outage starts in' in text or 'ways make up' in text or re.search(r'generators at [^.]* more ', text):
+                continue
+            out = 0.0
+            for share, way in ways:
+                out += share * sum(int(n.replace(',', '')) for n, time, unit in lasting.findall(way) if long(time, unit))
+                failed = re.search(r'(Load .*?) failed and (?:is|are) out until', way)
+                out += share * (len(re.findall(r'load ', failed.group(1), re.I)) if failed else 0)
+                for sentence in re.findall(r'(?:[^.]|\.(?=\d))+\.', way):
+                    ranOut = re.search(rf'(?:carries|gives) {own} .*runs out', sentence)
+                    many = re.search(r'Each of the generators at (.*?) (?:carries|gives)', sentence)
+                    out += share * (word(ranOut.group(1)) * (len(re.split(', | and ', many.group(1))) if many else 1) if ranOut else 0)
+            assert abs(out - row['customers']) <= 5e-3 * max(1, out if len(ways) > 1 else 0), (out, row['customers'], what)
+            if islands and len(ways) == 1:
+                carried = [load for load in row['loads_carried_by_island'].split(', ') if load]
+                said = re.findall(rf'([\w-]+) carries {own} (?:for the whole outage|until switching|after a 10-second takeover, but not)', text)
+                assert sum(word(count) for island, count in said if island in islands) == len(carried), what
+                for island in re.findall(r'([\w-]+) gives no cover, because', text):
+                    assert not {r['load_name'] for r in data['islandLoads'] if r['island_name'] == island} & set(carried), what
+    return checked
+
+
 def _run(loc, inputs=None, keep=False, cleared=('customers',)):
     ''' Run the model in loc through the framework, with inputs ({key: value}) set first, and return its allOutputData. The
 	Budget is blank unless inputs give one, since the tests run with no limit unless they test the Budget. The file inputs
@@ -4870,7 +5354,33 @@ def _run(loc, inputs=None, keep=False, cleared=('customers',)):
     finally:
         framework.KEEP_RUNTIME_FILE_DIRECTORY = saved
     assert not os.path.isfile(pJoin(loc, 'stderr.txt')), open(pJoin(loc, 'stderr.txt')).read()
-    return json.loads(Path(loc, 'allOutputData.json').read_text())
+    data = json.loads(Path(loc, 'allOutputData.json').read_text())
+    # Every full run's explanations agree with its numbers, on both circuits, and its file by month with its outage timeline.
+    assert _explanationsAgree(data) == len(data['outages']) * len(data['portfolioNames'])
+    _monthsAgree(data, loc)
+    return data
+
+
+def _timelineTotals(statistics, circuit):
+    ''' The months of a circuit's bars in the Outage timeline chart with each bar's minutes, {month: minutes}, as the page adds them
+	up. A month with no outage has no bar, and one whose outages leave no sustained interruption has a bar of 0. '''
+    bars = {month: [values[k] for values in statistics[circuit]['timeline'].values() if values[k] is not None] for k, month in enumerate(statistics['months'])}
+    return {month: sum(values) for month, values in bars.items() if values}
+
+
+def _monthsAgree(data, loc):
+    ''' The file by month of a full run with a record (RECORD_MONTHS_FILE) has the months and the totals of the Outage timeline
+	chart, for each circuit the chart shows. The chart has a cause's minutes to a tenth. '''
+    if data['recordResults'] is None:
+        assert not Path(loc, model.RECORD_MONTHS_FILE).exists() and data['statistics']['months'] == []
+        return
+    file = pd.read_csv(Path(loc, model.RECORD_MONTHS_FILE))
+    assert list(file['circuit'].unique()) == data['portfolioNames']
+    for circuit, name in zip(('existing', 'upgraded'), data['portfolioNames']):
+        rows, bars = file[file['circuit'] == name], _timelineTotals(data['statistics'], circuit)
+        assert rows['month'].tolist() == list(bars), (name, rows['month'].tolist(), list(bars))
+        assert all(abs(seconds / 60 - minutes) <= 0.05 * len(data['statistics']['causes']) + 1e-6 for seconds, minutes in zip(rows['customer_outage_seconds'], bars.values())), (name, rows, bars)
+        assert rows['customer_outage_seconds'].tolist() == [round(row[circuit] * 60, 3) for row in data['recordResults']['months']]
 
 
 def _record(name):
@@ -4880,9 +5390,9 @@ def _record(name):
 
 def _logged(loc):
     ''' The warnings log a run wrote in loc (WARNINGS_LOG_FILE), a DataFrame of its one column warning, a row per warning in
-	the order the run made them. It is an error when the file has any other column. '''
+	the order the run made them, which is as many as the run counts. It is an error when the file has any other column. '''
     log = pd.read_csv(Path(loc, model.WARNINGS_LOG_FILE), dtype=str, keep_default_na=False)
-    assert list(log.columns) == ['warning'], list(log.columns)
+    assert list(log.columns) == ['warning'] and len(log) == json.loads(Path(loc, 'allOutputData.json').read_text())['loggedWarnings'], list(log.columns)
     return log
 
 
@@ -4911,7 +5421,7 @@ def _notes(loc):
 
 
 def _testDefaultModelUpgradeRuns():
-    ''' The first set of full model runs, the default model upgrades, alone or on top of the two rows of the bundled custom user
+    ''' The first set of full model runs, the default model upgrades, alone or on top of the three rows of the bundled custom user
 	upgrades file, the defaults with the 13-outage test record and the Custom User Upgrades file cleared (the bundled iowa240
 	circuit as it is, with no protective devices of its own, so every line fault clears at the breaker the model assumes at
 	its feeder's head), the defaults themselves on the four-outage default input_outages.csv with the bundled customers file and
@@ -4986,7 +5496,7 @@ def _testDefaultModelUpgradeRuns():
     # files by nested zones, the Existing circuit tab's first so that the Upgraded circuit tab keeps its zone colors, and the
     # restoration files by their values (useRestorationColoring), from their SAIDI column. The equipment and zones files' label
     # is their legend's title, and the zones files' legends have a show/hide box on each row (useShowHide). The restoration
-    # files' columnLabels title each outage column's legend on its tab with "Outage time: " and the outage's total there. The
+    # files' columnLabels title each outage column's legend on its tab with "Customer outage time: " and the outage's total there. The
     # equipment and restoration files' emptyLegends give the sentence a legend with no row shows, for an equipment file's
     # column color and for each all outages column of a restoration file, and the zones files have none. The Upgraded circuit
     # tab's restoration file has specialValues, the words of its failed components that credited upgrades sit on, each with
@@ -4997,7 +5507,7 @@ def _testDefaultModelUpgradeRuns():
     coloringFiles = json.loads(Path(modelLoc, model.RUNTIME_DIR, 'color.omd').read_text())['attachments']['coloringFiles']
     tabFiles = [model.EQUIPMENT_EXISTING_FILE, model.EQUIPMENT_NEW_FILE, model.ZONES_EXISTING_FILE, model.ZONES_UPGRADED_FILE, model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE]
     assert list(coloringFiles) == tabFiles and [tab['file'] for key in ('equipment', 'zones', 'restoration') for tab in outData['maps'][key]['tabs']] == tabFiles
-    columnLabels = [{o['column']: f'Outage time: {o["totals"][tab]}' for o in outData['maps']['restoration']['outages']} for tab in (0, 1)]
+    columnLabels = [{o['column']: f'Customer outage time: {o["totals"][tab]}'.replace(' h', '\u00a0h') for o in outData['maps']['restoration']['outages']} for tab in (0, 1)]
     emptyRestoration = {'SAIDI (minutes out a year)': 'There were no sustained interruptions.', 'SAIFI (interruptions a year)': 'There were no sustained interruptions.',
         'CAIDI (minutes per interruption)': 'There were no sustained interruptions.', 'MAIFI_E (momentary events a year)': 'There were no momentary events.'}
     assert [{k: v for k, v in entry.items() if k != 'csv'} for entry in coloringFiles.values()] == [
@@ -5008,9 +5518,9 @@ def _testDefaultModelUpgradeRuns():
         {'useRestorationColoring': True, 'columnLabels': columnLabels[0], 'emptyLegends': emptyRestoration, 'colorOnLoadColumnIndex': '1'},
         {'useRestorationColoring': True, 'columnLabels': columnLabels[1], 'emptyLegends': emptyRestoration, 'specialValues': recordSpecials, 'colorOnLoadColumnIndex': '1'}]
     assert list(coloringFiles[model.RESTORATION_UPGRADED_FILE]['specialValues']) == list(recordSpecials)
-    assert len(columnLabels[0]) == 13 and all(title.startswith('Outage time: ') and title.endswith(' (actual)') for title in columnLabels[0].values())
+    assert len(columnLabels[0]) == 13 and all(title.startswith('Customer outage time: ') and title.endswith(' (actual)') for title in columnLabels[0].values())
     assert [o['id'] for o in outData['maps']['restoration']['outages'] if columnLabels[1][o['column']].endswith(' (weighted)')] == ['1', '3', '10'] and all(
-        title.startswith('Outage time: ') and title.endswith((' (actual)', ' (weighted)')) for title in columnLabels[1].values())
+        title.startswith('Customer outage time: ') and title.endswith((' (actual)', ' (weighted)')) for title in columnLabels[1].values())
     # The maps are drawn from the upgraded circuit file. Every object of the upload keeps its place, and the upgraded
     # circuit adds the new tie and a dot for the generator, half the median map length of the circuit's spans from its
     # load's, in the compass direction clearest of the map's lines, which every Existing circuit tab hides.
@@ -5092,7 +5602,7 @@ def _testDefaultModelUpgradeRuns():
     assert outData['mapColumns'][model.RESTORATION_EXISTING_FILE] == outData['mapColumns'][model.RESTORATION_UPGRADED_FILE] == list(restoration[model.RESTORATION_EXISTING_FILE].columns)
     assert [(v['index'], v['column']) for v in restorationViews['indices']] == list(zip(['SAIDI', 'SAIFI', 'CAIDI', 'MAIFI_E'], indexColumns)) and [o['id'] for o in restorationViews['outages']] == order
     assert set(restorationViews) == {'tabs', 'indices', 'outages'} and all(set(view) == {'index', 'column'} for view in restorationViews['indices'])
-    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'calculation', 'upgrades'} for view in restorationViews['outages'])
+    assert all(set(view) == {'id', 'column', 'rows', 'find', 'totals', 'duration', 'existingCalculation', 'calculation', 'explanations', 'upgrades'} for view in restorationViews['outages'])
     record = pd.read_csv(bundledFile(model.TEST_OUTAGES), dtype=str)
     assert [row for o in restorationViews['outages'] for row in o['rows']] == [[model.causeWords(r.cause), str(pd.Timestamp(r.outage_start)), str(pd.Timestamp(r.outage_end)), r.component_name, r.component_type]
         for r in record.itertuples()]
@@ -5101,19 +5611,25 @@ def _testDefaultModelUpgradeRuns():
     # often the outage still happens, by the rule. The Existing circuit tab reads (actual). The Upgraded circuit tab reads
     # (weighted) for outages 1, 3 and 10, which the trim and the animal guard make happen less often, and (actual) for every
     # other, which happens as often as before and goes one way there. Outages 5 and 7, whose customers have momentary
-    # interruptions alone, read 0 s. Outage 3, which the animal guard makes happen 20% as often with the same
+    # interruptions alone, read 0.0 h. Outage 3, which the animal guard makes happen 20% as often with the same
     # customer-minutes when it happens, totals a fifth as much on the Upgraded circuit tab.
     weightedIds = [e for e in order if upgradedRows[e]['weight'] < baseRows[e]['weight'] - 1e-9]
-    assert weightedIds == ['1', '3', '10'] and [o['totals'] for o in restorationViews['outages']] == [[f'{model.timeWords(baseRows[e]["customer_minutes"])} (actual)',
-        f'{model.timeWords(upgradedRows[e]["customer_minutes"] * upgradedRows[e]["weight"] / baseRows[e]["weight"])} ({"weighted" if e in weightedIds else "actual"})'] for e in order]
-    assert [restorationViews['outages'][order.index(e)]['totals'][1] for e in ('5', '7')] == ['0 s (actual)'] * 2
+    assert weightedIds == ['1', '3', '10'] and [o['totals'] for o in restorationViews['outages']] == [[f'{model.hoursWords(baseRows[e]["customer_minutes"])} (actual)',
+        f'{model.hoursWords(upgradedRows[e]["customer_minutes"] * upgradedRows[e]["weight"] / baseRows[e]["weight"])} ({"weighted" if e in weightedIds else "actual"})'] for e in order]
+    assert [restorationViews['outages'][order.index(e)]['totals'][1] for e in ('5', '7')] == ['0.0 h (actual)'] * 2
     assert baseRows['3']['customer_minutes'] == upgradedRows['3']['customer_minutes'] > 0 and abs(upgradedRows['3']['weight'] / baseRows['3']['weight'] - 0.2) < 1e-3
-    assert restorationViews['outages'][2]['totals'] == ['108 min (actual)', '22 min (weighted)'] and restorationViews['outages'][0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)']
-    # How each outage's total on the Upgraded circuit tab comes about ends with that total. Outage 3 has one customer out and
-    # happens a fifth as often, and outage 5's customers have momentary interruptions alone.
-    assert all(o['calculation'][-1] == '= ' + o['totals'][1].rsplit(' (', 1)[0] for o in restorationViews['outages'])
-    assert restorationViews['outages'][2]['calculation'] == ['1 customer x 107.98 min = 108.0 customer-minutes', 'x 20% as often as on the existing circuit = 21.6 customer-minutes', '= 22 min']
-    assert restorationViews['outages'][order.index('5')]['calculation'] == ['No customer has a sustained interruption.', '= 0 s']
+    assert restorationViews['outages'][2]['totals'] == ['1.8 h (actual)', '0.4 h (weighted)'] and restorationViews['outages'][0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)']
+    # How each outage's total comes about ends with that total on each tab, in one line on the Existing circuit tab. Outage 3 has
+    # one customer out and happens a fifth as often, and outage 5's customers have momentary interruptions alone.
+    momentary = ['No customer has a sustained interruption.']
+    assert all(o[key] == momentary and o['totals'][tab] == '0.0 h (actual)' or o[key][-1].endswith(' = ' + o['totals'][tab].rsplit(' (', 1)[0])
+        for o in restorationViews['outages'] for tab, key in enumerate(('existingCalculation', 'calculation'))) and all(len(o['existingCalculation']) == 1 for o in restorationViews['outages'])
+    assert restorationViews['outages'][2]['existingCalculation'] == ['1 customer x 1.80 h = 1.8 h']
+    assert restorationViews['outages'][2]['calculation'] == ['1 customer x 1.80 h = 1.8 h', 'x 20% as often as on the existing circuit = 0.4 h']
+    assert restorationViews['outages'][order.index('5')]['calculation'] == momentary
+    # An outage's duration reads the same under the map and in the Outage log, by timeWords on its start and end.
+    lengths = [model.timeWords((pd.Timestamp(rows[0][2]) - pd.Timestamp(rows[0][1])).total_seconds() / 60) for rows in (o['rows'] for o in restorationViews['outages'])]
+    assert [o['duration'] for o in restorationViews['outages']] == [o['duration'] for o in outData['outages']] == lengths, lengths
     # The Upgrades lines of each outage are the parts of the upgrades whose rows of the equipment map's Upgraded circuit table list
     # it, in the rows' order, each its type and its place, the remote control of a new tie's own switch
     # "Remote control at the tie's switch", and "None" for an outage none is credited on.
@@ -5128,12 +5644,12 @@ def _testDefaultModelUpgradeRuns():
     notes = _notes(modelLoc)
     assert notes['restorationMap'] == ['The map colors each load by its time out in the outage chosen in its outage dropdown, its actual time on the Existing circuit tab and its weighted '
         'time on the Upgraded circuit tab, or by its reliability index a year over all outages on the circuit as uploaded and on the upgraded circuit.',
-        'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.'] + frequency
+        'A load that is never out in the chosen view stays gray, and a bus takes the highest value of its loads.', EXPLANATION_NOTE] + frequency
     # The methods log's line on how the times are computed follows the line on line work, and names outage 1, the first the
     # upgrades make less frequent, with the longest time a load is out in it and that time weighted, both in whole minutes.
     lineWork = next(i for i, line in enumerate(outMethods) if line.startswith('Line work and animal guards address'))
     example = re.search(r' In this run outage 1 happens 75% as often, so a load out ([\d,]+) min when it happens reads ([\d,]+) min\.', outMethods[lineWork + 1])
-    assert outMethods[lineWork + 1] == model.restorationMethod([], None, None).replace(' The total customer', example.group(0) + ' The total customer') and abs(0.75 * int(example.group(1)) - int(example.group(2))) <= 0.75
+    assert outMethods[lineWork + 1] == model.restorationMethod([], None, None).replace(' An outage\'s customer outage time', example.group(0) + ' An outage\'s customer outage time') and abs(0.75 * int(example.group(1)) - int(example.group(2))) <= 0.75
     assert sum(line.startswith('The restoration times map shows one outage at a time.') for line in outMethods) == 1
     assert frequency == ['On the upgraded circuit outage 1 happens 75% as often as before.', 'On the upgraded circuit outage 3 happens 20% as often as before.',
         'On the upgraded circuit outage 10 happens 75% as often as before.'], frequency
@@ -5186,7 +5702,7 @@ def _testDefaultModelUpgradeRuns():
     # class and interruptions, every zone's kind, feet and six indices on the existing circuit and on the upgraded circuit, the reliability metrics' ASAI, and
     # the notes under each table.
     upgradedRows, avoidedTotal = outData['avoidedCostTable']['rows'], outData['avoidedCostTable']['total']
-    assert len({r['option'] for r in upgradedRows}) == outData['upgradedSet']['count'] > 0 and all(set(r['causes'].replace(model.CAUSE_WORDS['wind_ice_heat'], 'wind_ice_heat').split(', ')) <= set(model.CATEGORIES)
+    assert len({r['option'] for r in upgradedRows}) == outData['upgradedSet']['count'] > 0 and all(set(r['causes'].replace(model.CAUSE_WORDS['wind_ice_heat'], 'wind_ice_heat').replace(model.CAUSE_WORDS['unknown'], 'unknown').split(', ')) <= set(model.CATEGORIES)
         for r in upgradedRows if r['causes']), [r['causes'] for r in upgradedRows]
     # The Total row holds the existing circuit's customers' cost, the avoided cost, the upgraded circuit's customers' cost and
     # the count of the upgrades. The bill of materials' up-front costs add up to the summary's up-front cost, and its yearly
@@ -5217,7 +5733,8 @@ def _testDefaultModelUpgradeRuns():
     assert not any(n.startswith('The column "Up-front cost at') for n in notes['avoidedCosts']) and notes['billOfMaterials'][1] == ('The column "Up-front cost at 7% discount rate over lifespan / yr" '
         'spreads an upgrade\'s up-front cost over its lifespan like loan payments at the 7% discount rate. For example, a $40,000 recloser with a 30-year lifespan costs $3,223 a year. The '
         'Annual cost column is this cost plus the maintenance, and a generator\'s fuel is a row of its own.')
-    assert notes['reliability'][0].endswith('counts in MAIFI_E, once for each outage however many times a device recloses.') and notes['reliability'][1] == model.ONE_CUSTOMER_NOTE
+    assert notes['reliability'][0].endswith('An interruption longer than 5 minutes (the Momentary Threshold) is sustained and counts in SAIFI, SAIDI, CAIDI and ASAI. A shorter one is momentary and counts once '
+        'in MAIFI_E, however many times a device recloses in it. SAIDI and CAIDI are in minutes, and SAIFI and MAIFI_E in interruptions per customer.') and notes['reliability'][1] == model.ONE_CUSTOMER_NOTE
     # The run's settings, the record's length from its dates (the calendar years 2023 to 2025, 3) and the default costs file.
     assert outData['settings']['budget'] is None and outData['settings']['candidates'] == 0
     assert outData['settings']['recordYears'] == 3 and any('13 outages over 3 years of record (the calendar years 2023 to 2025, January 1 to December 31; the outages themselves span 2.71 years' in line for line in outMethods)
@@ -5227,7 +5744,7 @@ def _testDefaultModelUpgradeRuns():
     assert any(line.startswith('Costs: two buckets') and 'restoration crews $200' in line and line.endswith('Annual costs spread each up-front cost over its life at 7%.') for line in outMethods)
     assert any('Priced by input_defaultCosts.csv.' in line for line in outMethods) and any(line.startswith('A tie restores in two steps') for line in outMethods)
     assert any(line.startswith('Backup power: a generator option carries all of its load') and '10 seconds' in line for line in outMethods)
-    # The Outage statistics section, on each tab. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
+    # The Outage timeline section, on each circuit. The record's 13 outages, its 7 causes in the order of CATEGORIES, and its 33
     # months from March 2023 to November 2025. The existing circuit's timeline holds each outage's customer-minutes as
     # recorded under its cause in its month, and the upgraded circuit's them when it happens there times how often it still
     # happens, March 2023 with outage 1 (vegetation) and outage 2 (vehicle) and April 2023 with outages 3, 4 and 5, each of a
@@ -5372,7 +5889,7 @@ def _testDefaultModelUpgradeRuns():
     # column adding up to the Total row, which matches the upgraded circuit's result, and the zones with their 194 loads. The
     # notes are in the methods log, and the files follow.
     upgradedSummary = summary[1]
-    # The Customer costs vs. utility costs chart holds each bucket's parts, which add up to it, and momentary interruptions
+    # The Annual outage costs section's chart holds each bucket's parts, which add up to it, and momentary interruptions
     # cost the customers something in both (the record's blinks, and the generators' takeovers).
     parts = {'customer': 'customer_cost', 'sustained': 'customer_sustained_cost', 'momentary': 'customer_momentary_cost', 'utility': 'utility_cost', 'lostRevenue': 'utility_margin',
         'repairCrews': 'utility_crews', 'restorationCrews': 'utility_restoration', 'materials': 'utility_materials', 'credits': 'credit_cost'}
@@ -5388,7 +5905,7 @@ def _testDefaultModelUpgradeRuns():
     for r in pageTable['rows']:
         pageRows[r['option']].append(r)
     picked = [s['added'] for s in steps if s['added'] not in {x['replaced'] for x in steps} | set(drops['option'])]
-    # The Customer outage cost reductions by upgrade table has a row for each outage of each upgrade, by outage ID and on one outage in
+    # The Annual cost reduction by upgrade table has a row for each outage of each upgrade, by outage ID and on one outage in
     # the order the upgrades went in, the order of the picks, then the upgrades that change no outage.
     turnOf = {name: k for k, name in enumerate(picked)}
     withOutages = [r for r in pageTable['rows'] if r['outages']]
@@ -5482,15 +5999,22 @@ def _testDefaultModelUpgradeRuns():
     assert not any(note.startswith('The custom user upgrades are') for note in avoidedNotes)
     assert len(notes['customerCosts']) == 2 and notes['customerCosts'][0].startswith('This chart shows how much customers will save')
     assert len(notes['utilityCosts']) == 2 and notes['utilityCosts'][0].startswith('This chart shows how much the utility will save') and notes['utilityCosts'][1] == (
-        'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the New equipment and labor costs section.')
-    # The notes on the Outage statistics section say what each of its tabs shows, the outage timeline's with a record, the
-    # tables by cause and by failed component type and the Outage log, its last note the file's name. The note on the
+        'The costs of the new equipment and labor are not here, because they are not costs of outages. They are in the Bill of materials section.')
+    # The notes on the Outage timeline and Outage log sections say what they show of each circuit, the outage timeline's with a record, the
+    # tables by cause and by failed component type and the Outage log, its last notes its column of loads and the file's name. The note on the
     # underground failures of the Outage log is under failure rates alone.
-    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month\'s bar stacks the customer-minutes of the recorded outages of each cause in the month')
-    assert 'The Upgraded circuit tab shows the circuit with the circuit upgrades in place, an outage\'s customer-minutes when it happens there times how often' in notes['timeline'][0]
-    assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('Each tab\'s outages by cause and by failed component type (of each outage\'s first component)')
-    assert len(notes['outages']) == 2 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
-    assert notes['outages'][1] == 'The existing circuit\'s and the upgraded circuit\'s numbers for every outage are in existing_vs_upgraded_outages.csv.'
+    assert len(notes['timeline']) == 1 and notes['timeline'][0].startswith('Each month with a recorded outage has a bar for the existing circuit and, when circuit upgrades '
+        'are proposed, one at its right for the upgraded circuit. A bar stacks the customer outage time of the month\'s outages of each cause')
+    assert 'An outage\'s time on the upgraded circuit is its customer outage time when it happens there times how often it still happens' in notes['timeline'][0]
+    assert notes['timeline'][0].endswith('A month\'s outages are the ones that start in it, and the times leave momentary interruptions out. existing_vs_upgraded_customer_outage_time_by_month.csv holds '
+        'the chart\'s monthly totals, in seconds.')
+    assert len(notes['statistics']) == 1 and notes['statistics'][0].startswith('The outages by cause and by failed component type (of each outage\'s first component)')
+    assert notes['statistics'][0].endswith('on the existing circuit and, when circuit upgrades are proposed, beside it on the upgraded circuit. An outage is counted on a circuit when it happens there, and a '
+        'cause or component type with no outage on a circuit reads 0 there.')
+    assert len(notes['outages']) == 5 and notes['outages'][0].startswith('Each tab lists the outages that happen on its circuit, those whose times a year there are above 0')
+    assert notes['outages'][1].startswith('Outage time explanation says why') and notes['outages'][2].startswith('In Outage time explanation an island or a generator')
+    assert notes['outages'][3] == 'Loads out names the loads the outage interrupts on the tab\'s circuit, momentary interruptions included.'
+    assert notes['outages'][4] == 'The numbers of every outage on the existing circuit and on the upgraded circuit are in existing_vs_upgraded_outages.csv.'
     assert len(notes['billOfMaterials']) == 2 and notes['billOfMaterials'][0].startswith('Every upgrade row of the circuit upgrades, the custom user upgrades\' first')
     npvNotes = notes['npvChart']
     # They name each column by its name in the legend, as "avoided outage cost", without the Analysis Period, which the
@@ -5512,14 +6036,14 @@ def _testDefaultModelUpgradeRuns():
     assert not any(note.startswith('After the search, the removal pass dropped') for note in avoidedNotes)
     assert notes['generatorLoads'] == ['The generator-supported loads are the loads the proposed generators serve, a generator each, the same loads on the existing circuit and on the '
         'upgraded circuit. A load\'s cost per interruption and value of lost load are its own in input_customers.csv, blank where the file gives none. Generator cost is the up-front cost '
-        'of the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Hours without power '
-        'are the upgraded circuit\'s, count momentary interruptions too and are weighted by how often each outage happens, and the Total row\'s hours are their customer-hours.']
+        'of the generator with its islanding switch and its disconnect, and Generator runtime the hours its full tank lasts at the load\'s average demand. Time without power '
+        'is the time on the upgraded circuit, counts momentary interruptions too and is weighted by how often each outage happens, and the Total row\'s time is added up over the loads.']
     # The run's folder holds its twelve results files, the logs and the upgraded circuit file among them, and no file of the
     # loads with a generator's minutes, whose table the page does not have.
     resultsFiles = ['existing_vs_upgraded_summary.csv', model.AVOIDED_COST_FILE, 'table_bill_of_materials.csv', model.GREEDY_LOG_FILE, 'existing_vs_upgraded_outages.csv', model.PROTECTION_ZONES_FILE,
         model.GENERATOR_SURVIVAL_FILE, 'existing_interruptions.csv', model.CUSTOMER_CLASS_LOG_FILE, model.METHODS_LOG_FILE, model.WARNINGS_LOG_FILE, model.UPGRADED_CIRCUIT_FILE]
     assert all(os.path.isfile(pJoin(modelLoc, name)) for name in resultsFiles) and not os.path.exists(pJoin(modelLoc, 'table_loads_with_a_generator_minutes_without_power.csv'))
-    # The Customer outage cost reductions by upgrade table's file takes the table's name.
+    # The Annual cost reduction by upgrade table's file takes the table's name.
     assert model.AVOIDED_COST_FILE == 'customer_outage_cost_reductions_by_upgrade.csv'
     # The upgraded circuit file holds every line of the circuit as uploaded, unchanged, and the run's changes, and solves in OpenDSS.
     upgradedCircuitLines = Path(modelLoc, model.UPGRADED_CIRCUIT_FILE).read_text().splitlines()
@@ -5548,8 +6072,8 @@ def _testDefaultModelUpgradeRuns():
     assert [(z['location'], z['status'], z['saidi'], z['line_count']) for z in zoneTabs['upgraded']] == [(z['location'], z['status'], z['saidi_upgraded'], z['line_count']) for z in zoneTable]
     assert notes['zonesExisting'][0] == notes['zonesUpgraded'][0] == model.ZONE_COUNT_NOTE.format(fuses='194') and len(notes['zonesExisting']) == 2 and len(notes['zonesUpgraded']) == 4
     assert notes['zonesUpgraded'][2].startswith('Status: existing') and notes['zonesUpgraded'][3].startswith('A new fuse or recloser cuts its own zone out of the zone around it.')
-    # The tables under the equipment map. The Upgraded circuit table has a row per circuit upgrade in the order of the Customer
-    # outage cost reductions by upgrade table, each at its lowest outage ID, a line per outage, and no None or Total row. The None row of
+    # The tables under the equipment map. The Upgraded circuit table has a row per circuit upgrade in the order of the Annual cost
+    # reduction by upgrade table, each at its lowest outage ID, a line per outage, and no None or Total row. The None row of
     # the other table holds the four outages nothing changes, 5, 6, 7 and 11. Every outage's rows there add up to its change, and
     # each shows its whole yearly cost. A generated tie is proposed, so the notes say how its length was found.
     upgradedTable = outData['equipmentTables']['upgraded']
@@ -5561,7 +6085,7 @@ def _testDefaultModelUpgradeRuns():
         ('7', 'vegetation', 'l_3030_3040', 1732), ('11', 'wildlife', 't_3132', 4)], noneRow['lines']
     assert (noneRow['outage_id'], noneRow['causes'], noneRow['components']) == ('', '', '') and abs(sum(l['outage_cost'] for l in noneRow['lines']) - noneRow['outage_cost']) < 0.05
     # The methods log names the table by its title, and its line says that the table under the equipment map has the upgrade descriptions.
-    assert any(line.startswith('Customer outage cost reductions by upgrade table: each outage\'s change') and 'In the table under the equipment map, each row\'s upgrade description is the rule '
+    assert any(line.startswith('Annual cost reduction by upgrade table: each outage\'s change') and 'In the table under the equipment map, each row\'s upgrade description is the rule '
         'that put the option where it is' in line for line in outMethods)
     assert [r['option'] for r in upgradedTable][:2] == ['Default model upgrade: recloser at l_3030_3035', 'Default model upgrade: vegetation on backbone of zone l_3030_3035']
     assert all(r['parts'][0]['location'] == name.split(' at ')[-1] for name, r in mapRows.items() if 'recloser at' in name or 'fuse at' in name)
@@ -5579,17 +6103,18 @@ def _testDefaultModelUpgradeRuns():
     assert all(abs(byOutage[k] - changes[k]) < 0.05 for k in changes), (byOutage, changes)
     firstOutage = next(e for e in outData['outages'] if e['outage_id'] == '1')['results']['Existing circuit']
     assert firstOutage['weight'] == 0.3333 and abs(firstOutage['customer_cost_per_year'] - firstOutage['customer_cost'] / 3) < 0.01, firstOutage
-    assert pd.read_csv(pJoin(modelLoc, 'existing_vs_upgraded_outages.csv'), nrows=0).columns.tolist()[-2:] == ['customer_cost_per_year', 'utility_cost_per_year']
+    assert pd.read_csv(pJoin(modelLoc, 'existing_vs_upgraded_outages.csv'), nrows=0).columns.tolist()[-3:] == ['utility_cost_per_year', 'loads_out', 'outage_time_explanation']
+    _timesInSeconds(modelLoc, outData)
     assert notes['equipmentUpgraded'] == ['A new tie\'s length is 1.3 times the straight map distance between its two buses, because new tie lines are constructed along roads.']
     assert notes['equipmentExisting'][0].startswith('The model assumes a fuse cutout on the primary of every service transformer') and 'There are 194 in this circuit.' in notes['equipmentExisting'][0]
     assert any(line.startswith('Protection zones: every table, the log and the Upgraded circuit tab of the protection zones map name the zones of the upgraded circuit') for line in outMethods)
     # The defaults themselves with no Budget, the bundled customers file and the bundled custom user upgrades file among them.
     # new() writes the default input_outages.csv, the four-outage example (5 rows, outage 3 failing two spans and outage 4 a
     # lightning outage) over the calendar years 2024 and 2025, so the run warns that the record is shorter than 3 years, the
-    # custom user upgrades file's two rows, trimming on the backbone of feeder 3 from bus3030 to bus3053 and a recloser on
-    # l_3030_3035, which with no Budget go in first in the file's order, and the customers file's one row, which gives
-    # load_2029, a water well pumping station, a value of lost load of $600 a kWh. Its run checks tie restorations with power
-    # flow and proposes the 2 custom user upgrades and the search's 5 picks, with no swap, at these costs a year, indices,
+    # custom user upgrades file's three rows, trimming on the backbone of feeder 3 from bus3030 to bus3053, a recloser on
+    # l_3030_3035 and a generator at load_3056, which with no Budget go in first in the file's order, and the customers file's one
+    # row, which gives load_2029, a water well pumping station, a value of lost load of $600 a kWh. Its run checks tie
+    # restorations with power flow and proposes the 3 custom user upgrades and the search's 5 picks, with no swap, at these costs a year, indices,
     # up-front cost and B/C. Each outage clears at its feeder's assumed breaker. The fuse at l_2021_2022, on a lateral all
     # cable, always blows and blinks nobody, so it pays for outage 2 below it. A generator at load_2029 goes in second, since
     # the row prices load_2029's outages at about $60,800 a year, where its class's damage function priced them at about
@@ -5612,40 +6137,42 @@ def _testDefaultModelUpgradeRuns():
     working = lambda name: name in (model.RUNTIME_DIR, model.TIE_CHECK_DIR, 'circuit.dss', 'color.omd', 'geoJson_offline.html', 'protractor.png', 'protractor-colored.png', 'spinner.gif') or name.startswith(
         ('faultstudy_', 'second_study_', 'tiecheck_'))
     assert not Path(defaultLoc, model.RUNTIME_DIR).exists() and not any(working(name) for name in os.listdir(defaultLoc) + defaultData['fileNames'])
-    assert defaultData['settings']['budget'] is None and defaultData['settings']['candidates'] == 2
+    assert defaultData['settings']['budget'] is None and defaultData['settings']['candidates'] == 3
     assert len(defaultData['outages']) == 4 and defaultData['settings']['recordYears'] == 2 and any(line.startswith('Outages: input_outages.csv, 4 outages over 2 years of record (the calendar years 2024 to 2025,') for line in defaultMethods)
     existing, upgraded = defaultData['summary'][0], defaultData['summary'][1]
-    assert {key: (existing[key], upgraded[key]) for key in ('customer_cost', 'utility_cost', 'saifi', 'saidi')} == {'customer_cost': (298728.29, 31594.27), 'utility_cost': (3701.38, 3370.86), 'saifi': (0.6881, 0.1379), 'saidi': (215.9195, 26.7977)}
-    assert (upgraded['upfront_cost'], upgraded['annual_cost'], upgraded['benefit_cost_ratio']) == (374600.0, 37351.71, 7.152) and defaultData['upgradedSet']['count'] == 7
+    assert {key: (existing[key], upgraded[key]) for key in ('customer_cost', 'utility_cost', 'saifi', 'saidi')} == {'customer_cost': (298728.29, 31586.7), 'utility_cost': (3701.38, 3370.58), 'saifi': (0.6881, 0.136), 'saidi': (215.9195, 26.226)}
+    assert (upgraded['upfront_cost'], upgraded['annual_cost'], upgraded['benefit_cost_ratio']) == (383600.0, 38280.2, 6.979) and defaultData['upgradedSet']['count'] == 8
     assert [(s['added'], s['replaced']) for s in defaultData['greedySteps'] if s['replaced']] == [] and len(defaultData['greedySteps']) == 5
     assert [s['added'] for s in defaultData['greedySteps']][1] == 'Default model upgrade: generator at load_2029'
     defaultMix = 'Default model upgrade: switch at l_2032_2033 and tie bus2034 to bus3001 with remote control of the tie switch and the switch at l_2032_2033'
-    # The Customer outage cost reductions by upgrade table runs by outage and on one outage in the order the upgrades went in, the
-    # two custom user upgrades in the file's order, the trim and the recloser at l_3030_3035, then the fuse, the generator at
-    # load_2029, the pair, the recloser at l_2003_2004 and the generator at load_2030.
+    # The Annual cost reduction by upgrade table runs by outage and on one outage in the order the upgrades went in, the
+    # three custom user upgrades in the file's order, the trim, the recloser at l_3030_3035 and the generator at load_3056, then the
+    # fuse, the generator at load_2029, the pair, the recloser at l_2003_2004 and the generator at load_2030.
     defaultAvoided = defaultData['avoidedCostTable']['rows']
-    assert list(dict.fromkeys(r['option'] for r in defaultAvoided)) == ['custom user upgrade 1', 'custom user upgrade 2', 'Default model upgrade: fuse at l_2021_2022', 'Default model upgrade: generator at load_2029', defaultMix, 'Default model upgrade: recloser at l_2003_2004', 'Default model upgrade: generator at load_2030']
-    assert [(r['outage_id'], r['turn']) for r in defaultAvoided] == [('1', 1), ('1', 2), ('2', 1), ('3', 1), ('3', 2), ('3', 3), ('3', 4), ('4', 1), ('4', 2), ('4', 3), ('4', 4)]
-    assert defaultAvoided[5]['description'] == ('Third upgrade to reduce the cost of outage 3 by keeping more loads energized during the outage. It can only save on the cost that remains after '
+    assert list(dict.fromkeys(r['option'] for r in defaultAvoided)) == ['custom user upgrade 1', 'custom user upgrade 2', 'custom user upgrade 3', 'Default model upgrade: fuse at l_2021_2022', 'Default model upgrade: generator at load_2029', defaultMix, 'Default model upgrade: recloser at l_2003_2004', 'Default model upgrade: generator at load_2030']
+    assert [(r['outage_id'], r['turn']) for r in defaultAvoided] == [('1', 1), ('1', 2), ('1', 3), ('2', 1), ('3', 1), ('3', 2), ('3', 3), ('3', 4), ('4', 1), ('4', 2), ('4', 3), ('4', 4)]
+    assert defaultAvoided[6]['description'] == ('Third upgrade to reduce the cost of outage 3 by keeping more loads energized during the outage. It can only save on the cost that remains after '
         'applying the earlier upgrades.')
     # Every switch and remote control the circuit upgrades hold is priced, the new switch at l_2032_2033 and its remote
     # control in the pair's own rows (remoteControlCheck).
     assert [(m['option'], m['upgrade'], m['elements']) for m in defaultData['upgrades'] if m['upgrade'] in ('switch', 'automation', 'tie')] == [(defaultMix, 'switch', 'l_2032_2033'),
         (defaultMix, 'tie', 'bus2034 bus3001'), (defaultMix, 'automation', 'bus2034 bus3001'), (defaultMix, 'automation', 'l_2032_2033')]
     assert {e['results']['Existing circuit']['device'] for e in defaultData['outages']} == {'cb_201', 'cb_301'}
-    assert defaultData['settings']['loadsWithGenerators'] == ['load_2029', 'load_2030'] and defaultLogNotes['avoidedCosts'][0].startswith('The default model upgrades are always selected')
+    assert defaultData['settings']['loadsWithGenerators'] == ['load_2029', 'load_2030', 'load_3056'] and defaultLogNotes['avoidedCosts'][0].startswith('The default model upgrades are always selected')
     # The New backup generators section's table of the generator-supported loads, load_2029 with its description, the class
     # its phases give, no cost per interruption and its value of lost load of $600 a kWh in input_customers.csv, its generator's
     # $40,000 with the islanding switch and the disconnect, 10 kW, 25 hours of fuel at its average load in 19 gal, and 0
     # hours without power a year on the upgraded circuit, then load_2030 with no description and no costs of its own, its
-    # generator's $36,000, 6 kW and 25.3 hours of fuel in 11 gal, and 0 hours, and the Total row with the two generators'
-    # cost, size and fuel and the two loads' hours together, which round to 0.01 where each load's round to 0.
+    # generator's $36,000, 6 kW and 25.3 hours of fuel in 11 gal, and 0 hours, then load_3056 with the custom user upgrade's
+    # generator, $9,000, 4 kW and 26.2 hours of fuel in 8 gal, and 0 hours, and the Total row with the three generators' cost, size
+    # and fuel and the three loads' hours together, which round to 0.01 where each load's round to 0.
     generatorLoad, generatorTotal = defaultData['generatorLoads']['rows'], defaultData['generatorLoads']['total']
     assert generatorLoad == [{'load': 'load_2029', 'description': 'water well pumping station serving about 900 people', 'customer_class': 'other_business', 'cost_per_interruption': None,
         'value_of_lost_load': 600.0, 'generator_cost': 40000.0, 'generator_kw': 10.0, 'runtime_hours': 25.0, 'fuel_gal': 19.0, 'hours_upgraded': 0.0}, {'load': 'load_2030', 'description': '',
         'customer_class': 'other_business', 'cost_per_interruption': None, 'value_of_lost_load': None, 'generator_cost': 36000.0, 'generator_kw': 6.0, 'runtime_hours': 25.3, 'fuel_gal': 11.0,
-        'hours_upgraded': 0.0}], generatorLoad
-    assert generatorTotal == {'load': 'Total', 'generator_cost': 76000.0, 'generator_kw': 16.0, 'fuel_gal': 30.0, 'hours_upgraded': 0.01}, generatorTotal
+        'hours_upgraded': 0.0}, {'load': 'load_3056', 'description': '', 'customer_class': 'residential', 'cost_per_interruption': None, 'value_of_lost_load': None, 'generator_cost': 9000.0,
+        'generator_kw': 4.0, 'runtime_hours': 26.2, 'fuel_gal': 8.0, 'hours_upgraded': 0.0}], generatorLoad
+    assert generatorTotal == {'load': 'Total', 'generator_cost': 85000.0, 'generator_kw': 20.0, 'fuel_gal': 38.0, 'hours_upgraded': 0.01}, generatorTotal
     assert 'The custom user upgrades are always installed, whatever their benefit/cost.' in defaultLogNotes['avoidedCosts'] and model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[False]) in defaultLogNotes['avoidedCosts']
     # The protection rules size and set the proposed devices in the upgraded circuit, the fuse at l_2021_2022 a 50T, the
     # recloser at l_2003_2004 above it at 100 A on ext_inv to wait for it and the custom user upgrade's at l_3030_3035, with
@@ -5673,12 +6200,13 @@ def _testDefaultModelUpgradeRuns():
         for note in defaultLogNotes['avoidedCosts'])
     lastBest = defaultLog[defaultLog['verdict'] == 'best but below the floor'].iloc[0]
     assert (lastBest['option'], lastBest['replaced'], float(lastBest['marginal_benefit_cost_ratio'])) == ('Default model upgrade: generator at load_2005', '', 0.937)
-    # Outage 1, a tree costing $59,660 a year, the 135 loads of feeder 3 out, is credited to the two custom user upgrades, first
-    # to the trim, which saves a quarter of the whole outage, and then to the recloser at l_3030_3035.
+    # Outage 1, a tree costing $59,660 a year, the 135 loads of feeder 3 out, is credited to the three custom user upgrades, first
+    # to the trim, which saves a quarter of the whole outage, then to the recloser at l_3030_3035 and last to the generator at
+    # load_3056 with $7.57.
     trimRows = [r for r in defaultAvoided if r['option'] == 'custom user upgrade 1']
     credits = defaultFile.query('outage_id == "1"').set_index('option')['outage_cost_reduction_per_year']
-    assert [(r['outage_id'], round(100 * r['avoided'] / r['outage_cost'])) for r in trimRows] == [('1', 25)] and set(credits.index) == {'custom user upgrade 1', 'custom user upgrade 2'}
-    assert abs(credits['custom user upgrade 1'] - 0.25 * 59660.32) < 0.05
+    assert [(r['outage_id'], round(100 * r['avoided'] / r['outage_cost'])) for r in trimRows] == [('1', 25)] and set(credits.index) == {'custom user upgrade 1', 'custom user upgrade 2', 'custom user upgrade 3'}
+    assert abs(credits['custom user upgrade 1'] - 0.25 * 59660.32) < 0.05 and abs(credits['custom user upgrade 3'] - 7.57) < 0.05
     # With no tie in the circuit the first step scores a device or remote control only on the way from a failed component up
     # to the device that clears it, so it tries no recloser at cb_204 and none at the feeder heads, which hold the breakers the
     # model assumes, and remote control of cb_202 and cb_203 alone. It tries the trim of the backbone of the zone of cb_201
@@ -5693,16 +6221,18 @@ def _testDefaultModelUpgradeRuns():
     assert {o for o in firstDefault if o.startswith('Default model upgrade: automation at')} == {'Default model upgrade: automation at cb_202', 'Default model upgrade: automation at cb_203'} and not any(o.startswith('Default model upgrade: animal guard') for o in defaultLog['option'])
     assert {r['causes'] for r in defaultAvoided} == {'equipment', 'vegetation', 'lightning', 'wind, ice and heat'} and defaultData['causeWords'] == model.CAUSE_WORDS
     defaultWarnings = _logged(defaultLoc)['warning'].tolist()
-    assert len(defaultWarnings) == 5 and defaultWarnings[3].startswith('The outage record covers the calendar years 2024 to 2025, fewer than 3 years. Brown calls 3 years')
-    assert defaultWarnings[4].startswith('With the tie from bus2034 to bus3001 closed and cb_202 open, as in the restoration that moves the most load through the tie from the bus3001 '
+    assert len(defaultWarnings) == 6 and defaultWarnings[3].startswith('The outage record covers the calendar years 2024 to 2025, fewer than 3 years. Brown calls 3 years')
+    assert defaultWarnings[4] == ('Custom user upgrade 3 (Standby generator for the home at load 3056) saves $8 a year and costs $928 a year, under the Benefit/Cost Floor of 1. It is installed because it is '
+        'in the Custom User Upgrades file.')
+    assert defaultWarnings[5].startswith('With the tie from bus2034 to bus3001 closed and cb_202 open, as in the restoration that moves the most load through the tie from the bus3001 '
         'side, the breaker at cb_301 fails on its time margin over 1 device below it, as its phase element trips 115.16 s too soon after the fuse at l_2021_2022 at 100 A')
-    assert not any('custom user upgrade' in w for w in defaultWarnings) and defaultWarnings[1].startswith('The circuit\'s lines are a median 3.55 times as long as the straight map distance between their ends')
-    assert defaultData['loggedWarnings'] == 5 and 'warnings' not in defaultData and defaultWarnings[2].startswith('2 load(s) have an average kW of 0'), defaultWarnings
+    assert not any('custom user upgrade' in w.lower() for w in defaultWarnings if w != defaultWarnings[4]) and defaultWarnings[1].startswith('The circuit\'s lines are a median 3.55 times as long as the straight map distance between their ends')
+    assert defaultData['loggedWarnings'] == 6 and 'warnings' not in defaultData and defaultWarnings[2].startswith('2 load(s) have an average kW of 0'), defaultWarnings
     assert defaultData['avoidedCostTable']['none'] is None and not any(note.startswith('The None row lists') for note in defaultLogNotes['avoidedCosts'])
     # The tables under the equipment map. The Existing circuit table lists the 9 switches, the 3 breakers the model assumes and
     # the 143 cable spans in one row, and its note counts the 194 fuses the model assumes on service transformers. The Upgraded
-    # circuit table runs by outage, outage 1's custom trim and recloser, outage 2's fuse, then outage 3's generator, pair of a switch
-    # and a tie, recloser and second generator, each part by its type. In the Customer outage cost reductions by upgrade table the generator's Upgrade cell lists
+    # circuit table runs by outage, outage 1's custom trim, recloser and generator, outage 2's fuse, then outage 3's generator, pair of a switch
+    # and a tie, recloser and second generator, each part by its type. In the Annual cost reduction by upgrade table the generator's Upgrade cell lists
     # its three parts and its fuel, and the bill of materials gives each part's up-front cost, lifespan, yearly up-front cost
     # and maintenance, the yearly up-front costs $3,763.98 together, and the fuel's annual cost.
     defaultTables = defaultData['equipmentTables']
@@ -5711,7 +6241,7 @@ def _testDefaultModelUpgradeRuns():
     assert 'There are 194 in this circuit.' in defaultLogNotes['equipmentExisting'][0] and len(defaultLogNotes['equipmentUpgraded']) == 1
     defaultUpgraded = defaultTables['upgraded']
     assert [r['option'] for r in defaultUpgraded] == list(dict.fromkeys(r['option'] for r in defaultAvoided))
-    generatorRow, pairRow = defaultUpgraded[3], defaultUpgraded[4]
+    generatorRow, pairRow = defaultUpgraded[4], defaultUpgraded[5]
     assert [(p['upgrade'], p['location']) for p in generatorRow['parts']] == [('Generator', 'load_2029'), ('Islanding switch', 'load_2029'), ('Generator disconnect', 'load_2029')]
     generatorAvoided = next(r for r in defaultAvoided if r['option'] == 'Default model upgrade: generator at load_2029')
     assert [p['line'] for p in generatorAvoided['parts']] == ['Generator at load_2029', 'Islanding switch', 'Generator disconnect'] and 'total' not in generatorAvoided
@@ -5733,9 +6263,12 @@ def _testDefaultModelUpgradeRuns():
     threeFile = defaultFile[defaultFile['outage_id'] == '3']
     assert set(threeFile['failed_components']) == {'l_2026_2027 l_2027_2032'} and set(threeFile['component_types']) == {'overhead_line'} and 'outage_components' not in defaultFile.columns
     # The pie's slice of the pair is its switch's $8,000, its tie's $127,300 and its two remote controls' $74,000 together, and
-    # the Generator slice the two generators' $40,000 and $36,000, each with its islanding switch and disconnect.
+    # the Generator slice the two generators' $40,000 and $36,000, each with its islanding switch and disconnect. The custom user
+    # upgrade's generator, whose $9,000 no row of the costs file gives, has a slice of its own.
     defaultPie = {s['upgrade']: s for s in defaultData['upfrontBreakdown']}
     assert defaultPie['Switch + Tie + Remote control at a switch']['upfront_cost'] == 8000.0 + 127300.0 + 74000.0 and defaultPie['Generator']['upfront_cost'] == 40000.0 + 36000.0
+    assert defaultPie['Generator (custom user upgrade 3)']['upfront_cost'] == 9000.0 and [(p['upgrade'], p['location']) for p in defaultUpgraded[2]['parts']] == [('Generator (custom user upgrade 3)', 'load_3056'),
+        ('Islanding switch', 'load_3056'), ('Generator disconnect', 'load_3056')]
     assert [(p['upgrade'], p['location']) for r in defaultUpgraded[:2] for p in r['parts']] == [('Vegetation trimming (custom user upgrade 1)', '6 spans, 1,260 ft'),
         ('Three-phase recloser (custom user upgrade 2)', 'l_3030_3035')] and [(z['location'], z['status']) for z in defaultData['zoneTables']['upgraded']][4:] == [('l_2003_2004', 'new'), ('l_2021_2022', 'new'), ('l_3030_3035', 'new')]
     assert [z['status'] for z in defaultData['zoneTables']['existing']] == ['existing'] * 4
@@ -5766,19 +6299,19 @@ def _testDefaultModelUpgradeRuns():
     upgradedFileMap = pd.read_csv(Path(defaultLoc, model.RESTORATION_UPGRADED_FILE), index_col='name')
     defaultOutages = defaultData['maps']['restoration']['outages']
     assert list(upgradedFileMap.columns) == [column for _, column, _ in model.RESTORATION_INDICES.values()] + [f'Outage {e} (time out)' for e in '1234'] and [o['id'] for o in defaultOutages] == list('1234')
-    assert defaultLogNotes['restorationMap'][2:] == ['On the upgraded circuit outage 1 happens 75% as often as before.']
+    assert defaultLogNotes['restorationMap'][3:] == ['On the upgraded circuit outage 1 happens 75% as often as before.']
     assert defaultOutages[2]['rows'] == [['wind, ice and heat', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'l_2026_2027', 'overhead_line'],
         ['wind, ice and heat', '2025-03-26 22:24:00', '2025-03-27 08:55:44', 'l_2027_2032', 'overhead_line']]
     # A click on outage 3's table finds both of its failed lines and the buses at their ends, each once.
     assert defaultOutages[2]['find'] == ['l_2026_2027', 'bus2026', 'bus2027', 'l_2027_2032', 'bus2032'], defaultOutages[2]['find']
-    # The equipment map's Existing circuit tab hides the new tie and the two generators' dots.
-    assert defaultData['maps']['equipment']['tabs'][0]['hide'] == ['tie_bus2034_bus3001', 'or_gen_load_2029', 'or_gen_load_2030']
-    # The defaults as the form gives them, capped at the $250,000 Budget, the default run a user sees. The two custom user
-    # upgrades go in first, the best benefit/cost first, the recloser at l_3030_3035 at 13.273 and then the trim at 1.733 on top
-    # of it, both fitting, so the methods log names their order and no warning names the Budget. The search then skips every
+    # The equipment map's Existing circuit tab hides the new tie and the three generators' dots.
+    assert defaultData['maps']['equipment']['tabs'][0]['hide'] == ['tie_bus2034_bus3001', 'or_gen_load_3056', 'or_gen_load_2029', 'or_gen_load_2030']
+    # The defaults as the form gives them, capped at the $250,000 Budget, the default run a user sees. The three custom user
+    # upgrades go in first, the best benefit/cost first, the recloser at l_3030_3035 at 13.273, then the trim at 1.733 on top of
+    # it and last the generator at load_3056 at 0.008, all fitting, so the methods log names their order and no warning names the Budget. The search then skips every
     # option that would take the up-front cost past the Budget and adds the fuse at l_2021_2022, the generator at load_2029, a
     # new switch at l_2032_2033 with a tie from bus2034 below it to bus3001, operated by a crew, and a sectionalizer at
-    # l_2019_2021, 6 upgrades for $239,600 in all, and it stops where the best option that still fits pays nothing.
+    # l_2019_2021, 7 upgrades for $248,600 in all, and it stops when none fits the $1,400 left.
     cappedLoc = prepared(' with the Budget')
     cappedData = run(cappedLoc, {'budget': '250000'}, keep=True, cleared=())
     cappedMethods = _methods(cappedLoc)
@@ -5795,27 +6328,27 @@ def _testDefaultModelUpgradeRuns():
     assert len(runtimeFiles) == 15 and sorted(os.listdir(cappedRuntime)) == sorted(runtimeFiles + [model.TIE_CHECK_DIR]) and not set(runtimeFiles) & set(os.listdir(cappedLoc))
     assert {'tiecheck_base.dss', 'tiecheck_base_voltages.csv', 'tiecheck_base_capacity.csv', 'tiecheck_0.dss'} <= set(os.listdir(cappedRuntime / model.TIE_CHECK_DIR)) and model.RUNTIME_DIR in cappedData['fileNames']
     cappedExisting, cappedUpgraded = cappedData['summary']
-    assert cappedData['settings']['budget'] == 250000 and (cappedExisting['customer_cost'], cappedUpgraded['customer_cost'], cappedUpgraded['upfront_cost'], cappedUpgraded['benefit_cost_ratio']) == (298728.29, 87948.87, 239600.0, 9.625)
-    # Its Customer outage cost reductions by upgrade table, row by row, with each row's first part, turn, credit and remaining cost,
+    assert cappedData['settings']['budget'] == 250000 and (cappedExisting['customer_cost'], cappedUpgraded['customer_cost'], cappedUpgraded['upfront_cost'], cappedUpgraded['benefit_cost_ratio']) == (298728.29, 87941.29, 248600.0, 9.234)
+    # Its Annual cost reduction by upgrade table, row by row, with each row's first part, turn, credit and remaining cost,
     # and the four reasons' words where the trim makes outage 1 happen less often and the pair restores loads sooner.
     cappedTable = cappedData['avoidedCostTable']
     assert [(r['outage_id'], r['parts'][0]['line'], r['turn'], round(r['avoided']), None if r['remaining'] is None else round(r['remaining'])) for r in cappedTable['rows']] == [
         ('1', 'Three-phase recloser at l_3030_3035 (custom user upgrade 2)', 1, 46767, None), ('1', 'Vegetation trimming on spans from bus3030 to bus3053 (custom user upgrade 1)', 2, 3223, 12893),
-        ('2', 'Fuse at l_2021_2022', 1, 67202, None),
+        ('1', 'Generator at load_3056 (custom user upgrade 3)', 3, 8, 9670), ('2', 'Fuse at l_2021_2022', 1, 67202, None),
         ('3', 'Generator at load_2029', 1, 29769, None), ('3', 'Switch at l_2032_2033', 2, 32814, 68405), ('3', 'Sectionalizer at l_2019_2021', 3, 5299, 35590),
         ('4', 'Generator at load_2029', 1, 12140, None), ('4', 'Switch at l_2032_2033', 2, 13564, 61504)], [(r['outage_id'], r['avoided'], r['remaining']) for r in cappedTable['rows']]
-    # Its Total row counts the 6 upgrades and gives the upgraded circuit's customers' cost, and its bill of materials the
-    # up-front costs, $239,600, their yearly up-front costs, $20,491.29 summed by row with the generator's $3,454.78, and the
-    # maintenance and fuel, $1,407.40.
+    # Its Total row counts the 7 upgrades and gives the upgraded circuit's customers' cost, and its bill of materials the
+    # up-front costs, $248,600, their yearly up-front costs, $21,338.49 summed by row with the generators' $778.08 and $3,454.78,
+    # and the maintenance and fuel, $1,488.69.
     cappedBom = cappedData['upgrades']
-    assert (cappedTable['total']['upgrades'], cappedTable['total']['upgraded_cost'], cappedTable['total']['outage_id']) == (6, 87948.87, '4 outages')
+    assert (cappedTable['total']['upgrades'], cappedTable['total']['upgraded_cost'], cappedTable['total']['outage_id']) == (7, 87941.29, '4 outages')
     assert [round(sum(m[key] + (m['annual_cost'] if key == 'maintenance_cost_per_year' and m['upgrade'] == 'fuel' else 0) for m in cappedBom), 2) for key in ('upfront_cost',
-        'upfront_cost_per_year', 'maintenance_cost_per_year')] == [239600.0, 20491.29, 1407.4] and [m['upfront_cost_per_year'] for m in cappedBom if m['upgrade'] == 'generator'] == [3454.78]
-    assert 'by making the outage happen less often.' in cappedTable['rows'][1]['description'] and cappedTable['rows'][4]['description'] == ('Second upgrade to reduce the cost of outage 3 by restoring '
+        'upfront_cost_per_year', 'maintenance_cost_per_year')] == [248600.0, 21338.49, 1488.69] and [m['upfront_cost_per_year'] for m in cappedBom if m['upgrade'] == 'generator'] == [778.08, 3454.78]
+    assert 'by making the outage happen less often.' in cappedTable['rows'][1]['description'] and cappedTable['rows'][5]['description'] == ('Second upgrade to reduce the cost of outage 3 by restoring '
         'loads sooner during the outage. It can only save on the cost that remains after applying the earlier upgrades.')
     # The custom recloser at l_3030_3035, the first upgrade on outage 1, keeps the 117 loads above it energized.
     assert cappedTable['rows'][0]['description'] == 'First upgrade to reduce the cost of outage 1 by keeping more loads energized during the outage.', cappedTable['rows'][0]['description']
-    assert [s['upgrade'] for s in cappedData['upfrontBreakdown']] == ['Switch + Tie', 'Three-phase recloser', 'Generator', 'Sectionalizer', 'Vegetation trimming', 'Fuse']
+    assert [s['upgrade'] for s in cappedData['upfrontBreakdown']] == ['Switch + Tie', 'Three-phase recloser', 'Generator', 'Sectionalizer', 'Generator (custom user upgrade 3)', 'Vegetation trimming', 'Fuse']
     # The pie's slice Switch + Tie is the switch's $8,000 and the tie's $127,300.
     assert cappedData['upfrontBreakdown'][0]['upfront_cost'] == 8000.0 + 127300.0
     # Each outage's two yearly costs on both circuits of the default run are its times a year times its customers' and its
@@ -5824,13 +6357,13 @@ def _testDefaultModelUpgradeRuns():
     assert all(abs(r[f'{key}_per_year'] - r['weight'] * r[key]) <= half * (2 + r['weight'] + r[key]) for e in cappedData['outages'] for r in e['results'].values()
         for key in ('customer_cost', 'utility_cost'))
     # The New backup generators section's table has the generator at load_2029 on the default run too, $40,000, 10 kW, 25
-    # hours of fuel in 19 gal, and 0 hours without power a year on the upgraded circuit.
+    # hours of fuel in 19 gal, and 0 hours without power a year on the upgraded circuit, and the custom user upgrade's.
     assert [(r['load'], r['generator_cost'], r['generator_kw'], r['runtime_hours'], r['fuel_gal'], r['hours_upgraded']) for r in cappedData['generatorLoads']['rows']] == [
-        ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0)]
-    # The Outage statistics section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
+        ('load_2029', 40000.0, 10.0, 25.0, 19.0, 0.0), ('load_3056', 9000.0, 4.0, 26.2, 8.0, 0.0)]
+    # The Outage timeline section of the default run. Its timeline has four bars, March 2024 the vegetation outage 1,
     # November 2024 the equipment outage 2, March 2025 the wind, ice and heat outage 3 and November 2025 the lightning outage
-    # 4, each one segment. On the Upgraded circuit tab outage 1, which the trim makes happen 75% as often, has its 5,322.9
-    # customer-minutes when it happens there times 0.75, 3,992.2, while the Outage log gives the 5,322.9 beside its 0.375
+    # 4, each one segment. On the upgraded circuit outage 1, which the trim makes happen 75% as often, has its 5,027.2
+    # customer-minutes when it happens there times 0.75, 3,770.4, while the Outage log gives the 5,027.2 beside its 0.375
     # times a year.
     cappedStats = cappedData['statistics']
     bars = {tab: [(month, cause, value) for cause, values in cappedStats[tab]['timeline'].items() for month, value in zip(cappedStats['months'], values) if value is not None]
@@ -5839,31 +6372,37 @@ def _testDefaultModelUpgradeRuns():
     assert [(month, cause) for month, cause, _ in bars['existing']] == [(month, cause) for month, cause, _ in bars['upgraded']] and len(cappedStats['months']) == 21
     cappedOne = next(e for e in cappedData['outages'] if e['outage_id'] == '1')['results']
     assert next(value for month, cause, value in bars['existing'] if cause == 'vegetation') == round(cappedOne['Existing circuit']['customer_minutes'], 1) == 39921.8
-    assert next(value for month, cause, value in bars['upgraded'] if cause == 'vegetation') == 3992.2 and (round(cappedOne['Upgraded circuit']['customer_minutes']), cappedOne['Upgraded circuit']['weight']) == (5323, 0.375)
+    assert next(value for month, cause, value in bars['upgraded'] if cause == 'vegetation') == 3770.4 and (round(cappedOne['Upgraded circuit']['customer_minutes']), cappedOne['Upgraded circuit']['weight']) == (5027, 0.375)
     cappedLog = pd.read_csv(pJoin(cappedLoc, model.GREEDY_LOG_FILE), keep_default_na=False)
     over = cappedLog[cappedLog['verdict'] == 'skipped: over budget']
     assert len(over) > 0 and (over['fits_budget'] == 'no').all() and all('against a budget of $250,000' in d for d in over['detail']) and all(s['portfolio_upfront_cost'] <= 250000 for s in cappedData['greedySteps'])
-    assert pd.to_numeric(cappedLog.loc[cappedLog['verdict'] == 'best but below the floor', 'marginal_benefit_cost_ratio']).tolist() == [0.0] and any('stays within $250,000' in line for line in cappedMethods)
+    lastStep = cappedLog[cappedLog['step'] == len(cappedData['greedySteps']) + 1]
+    assert set(lastStep['verdict']) <= {'skipped: over budget', 'skipped: already chosen', 'skipped: below floor alone', 'skipped: device conflict', 'skipped: unit rule', 'skipped: tie rule'}
+    assert (lastStep['verdict'] == 'skipped: over budget').any() and not (cappedLog['verdict'] == 'best but below the floor').any() and any('stays within $250,000' in line for line in cappedMethods)
     assert not any(w.startswith('The Budget of') for w in _logged(cappedLoc)['warning']) and [line for line in cappedMethods if line.startswith('With the Budget of')] == ['With the Budget of $250,000 '
-        'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2 and custom user upgrade 1. '
+        'the custom user upgrades went in the best benefit/cost first, each tried on top of the ones already in, while one still fit, in the order custom user upgrade 2, custom user upgrade 1 and custom user upgrade 3. '
         'Their rounds are the rows of step 0 of log_greedy_upgrades_search.csv, each trial with its benefit/cost and whether it went in, and each one that did not fit.']
-    # The default run's methods log ends in the 37 lines of the notes on the page's charts and tables, each opening with the
-    # name of its chart or table, in the page's order, the Customer outage cost reductions by upgrade table's among them saying
+    # The default run's methods log ends in the 44 lines of the notes on the page's charts and tables, each opening with the
+    # name of its chart or table, in the page's order, the Annual cost reduction by upgrade table's among them saying
     # that the custom user upgrades went in the best benefit/cost first, and the restoration times map's last one on outage 1,
-    # which the trim makes happen less often. Its warnings log holds its 5 warnings in its one column, the count the page's
+    # which the trim makes happen less often. Its warnings log holds its 6 warnings in its one column, the count the page's
     # line at the top gives.
     cappedNotes = _notes(cappedLoc)
-    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 7, 1, 1, 3, 2, 1, 1, 2, 1, 2, 4, 2] and cappedMethods[-37:] == model.noteLines(cappedNotes), cappedMethods[-37:]
+    assert [len(cappedNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 2, 7, 1, 1, 4, 3, 1, 1, 5, 1, 2, 4, 2] and cappedMethods[-44:] == model.noteLines(cappedNotes), cappedMethods[-44:]
     assert model.PICK_ORDER_NOTE.format(order=model.PICK_ORDER_USER[True]) in cappedNotes['avoidedCosts'] and any(note.startswith('The custom user upgrades are installed whatever their benefit/cost, the best '
         'benefit/cost first while one still fits the Budget.') for note in cappedNotes['avoidedCosts'])
-    assert cappedMethods[-37].startswith('Customer NPV vs. utility NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    assert cappedMethods[-44].startswith('NPV chart. The customers\' avoided outage cost is composed of the customers\' sustained and momentary')
+    # The Annual cost reduction by upgrade chart's lines come before its table's and say that the steps run by size and the credit by turn.
+    assert cappedMethods[-34].startswith('Annual cost reduction by upgrade chart. The first bar is what outages cost customers a year on the existing circuit') and cappedMethods[-33].startswith(
+        'Annual cost reduction by upgrade chart. The steps are sorted by size') and cappedMethods[-32].startswith('Annual cost reduction by upgrade table. ')
     assert cappedNotes['restorationMap'][-1] == 'On the upgraded circuit outage 1 happens 75% as often as before.' and cappedMethods[-2].startswith('Bill of materials table. Every upgrade row') and cappedMethods[-1].startswith('Bill of materials table. The column "Up-front cost at 7%')
-    assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 5 and 'warnings' not in cappedData and 'notes' not in cappedData
+    assert cappedData['loggedWarnings'] == len(_logged(cappedLoc)) == 6 and _underFloorNumbers(cappedLoc) == [('custom user upgrade 3', 'Standby generator for the home at load 3056', 'saves', 8, 928)] and 'warnings' not in cappedData and 'notes' not in cappedData
     # The restoration times map of the default run. Outage 1 keeps 135 loads out 296 min until the repair on the existing
-    # circuit, and on the upgraded circuit the recloser at l_3030_3035 keeps all but 18 on, which wait for the repair, while
-    # the trim makes the outage happen 75% as often, so they read 222 min (3.7 h). Its total customer outage time is its
-    # 39,921.75 customer-minutes, 665.4 h, on the Existing circuit tab and 5,322.9 x 0.75 on the Upgraded circuit tab, 66.5 h,
-    # each the legend's title after "Outage time: ", the second with (weighted). Outages 2 to 4 happen as often as before and
+    # circuit, and on the upgraded circuit the recloser at l_3030_3035 keeps all but 18 on, 17 of which wait for the repair
+    # while the generator at load_3056 carries its load, and the trim makes the outage happen 75% as often, so the 17 read 222 min
+    # (3.7 h). Its total customer outage time is its
+    # 39,921.75 customer-minutes, 665.4 h, on the Existing circuit tab and 5,027.2 x 0.75 on the Upgraded circuit tab, 62.8 h,
+    # each the legend's title after "Customer outage time: ", the second with (weighted). Outages 2 to 4 happen as often as before and
     # go one way on the upgraded circuit, so their totals there read (actual), outage 2's 25.3 h under the fuse at l_2021_2022
     # credited on it.
     cappedOutages = cappedData['maps']['restoration']['outages']
@@ -5871,22 +6410,24 @@ def _testDefaultModelUpgradeRuns():
     column = 'Outage 1 (time out)'
     baseMap, upgradedMap = (pd.read_csv(Path(cappedLoc, name), index_col='name', dtype=str, keep_default_na=False)[column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
     assert baseMap[baseMap.index.str.startswith('load_') & (baseMap != '')].value_counts().to_dict() == {'Out 4.9 h, until repair': 135}
-    assert upgradedMap[upgradedMap.index.str.startswith('load_') & (upgradedMap != '')].value_counts().to_dict() == {'Out 3.7 h, until repair': 18}
+    assert upgradedMap[upgradedMap.index.str.startswith('load_') & (upgradedMap != '')].value_counts().to_dict() == {'Out 3.7 h, until repair': 17, 'Fed 3.7 h by generator, until repair': 1}
     # The generator at load_2029 carries it through outage 3 until the repair and through outage 4 until a crew switches it
     # back on.
     cappedUpgraded = pd.read_csv(Path(cappedLoc, model.RESTORATION_UPGRADED_FILE), index_col='name', dtype=str, keep_default_na=False)
     assert (cappedUpgraded.at['load_2029', 'Outage 3 (time out)'], cappedUpgraded.at['load_2029', 'Outage 4 (time out)']) == ('Fed 10.5 h by generator, until repair',
         'Fed 120 min by generator, until switched on')
-    assert cappedOutages[0]['totals'] == ['665.4 h (actual)', '66.5 h (weighted)'] and cappedRows['1']['Existing circuit']['customer_minutes'] == 39921.75
-    assert all(o['totals'] == [f'{model.timeWords(cappedRows[o["id"]]["Existing circuit"]["customer_minutes"])} (actual)', f'{model.timeWords(cappedRows[o["id"]]["Upgraded circuit"]["customer_minutes"] * cappedRows[o["id"]]["Upgraded circuit"]["weight"] / cappedRows[o["id"]]["Existing circuit"]["weight"])} ({"weighted" if o["id"] == "1" else "actual"})']
+    assert cappedOutages[0]['totals'] == ['665.4 h (actual)', '62.8 h (weighted)'] and cappedRows['1']['Existing circuit']['customer_minutes'] == 39921.75
+    assert all(o['totals'] == [f'{model.hoursWords(cappedRows[o["id"]]["Existing circuit"]["customer_minutes"])} (actual)', f'{model.hoursWords(cappedRows[o["id"]]["Upgraded circuit"]["customer_minutes"] * cappedRows[o["id"]]["Upgraded circuit"]["weight"] / cappedRows[o["id"]]["Existing circuit"]["weight"])} ({"weighted" if o["id"] == "1" else "actual"})']
         for o in cappedOutages)
     assert cappedOutages[1]['totals'] == ['240.6 h (actual)', '25.3 h (actual)'] and cappedOutages[1]['upgrades'] == ['Fuse at l_2021_2022'] and cappedRows['2']['Upgraded circuit']['weight'] == cappedRows['2']['Existing circuit']['weight']
+    assert (cappedOutages[0]['existingCalculation'], cappedOutages[0]['calculation']) == (['135 customers x 4.93 h = 665.4 h'], ['17 customers x 4.93 h = 83.8 h', 'x 75% as often as on the existing circuit = 62.8 h'])
     cappedColoring = json.loads(Path(cappedRuntime, 'color.omd').read_text())['attachments']['coloringFiles']
-    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Outage time: 665.4 h (actual)', 'Outage time: 66.5 h (weighted)']
-    # The Upgrades lines. Outage 1's are the two custom user upgrades, the recloser and the trim, whose place is its 6 spans,
-    # each type with its custom user upgrade's name, and outage 3's the generator's three parts, the switch and tie and the
+    assert [cappedColoring[name]['columnLabels'][column] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE)] == ['Customer outage time: 665.4\u00a0h (actual)', 'Customer outage time: 62.8\u00a0h (weighted)']
+    # The Upgrades lines. Outage 1's are the three custom user upgrades, the recloser, the trim, whose place is its 6 spans, and the
+    # generator's three parts, each type with its custom user upgrade's name, and outage 3's the generator's three parts, the switch and tie and the
     # sectionalizer, each part's type and place as the equipment map's table has them.
-    assert cappedOutages[0]['upgrades'] == ['Three-phase recloser (custom user upgrade 2) at l_3030_3035', 'Vegetation trimming (custom user upgrade 1) at 6 spans, 1,260 ft'], cappedOutages[0]['upgrades']
+    assert cappedOutages[0]['upgrades'] == ['Three-phase recloser (custom user upgrade 2) at l_3030_3035', 'Vegetation trimming (custom user upgrade 1) at 6 spans, 1,260 ft',
+        'Generator (custom user upgrade 3) at load_3056', 'Islanding switch at load_3056', 'Generator disconnect at load_3056'], cappedOutages[0]['upgrades']
     assert cappedOutages[2]['upgrades'] == ['Generator at load_2029', 'Islanding switch at load_2029', 'Generator disconnect at load_2029', 'Switch at l_2032_2033', 'Tie at bus2034 to bus3001',
         'Sectionalizer at l_2019_2021'], cappedOutages[2]['upgrades']
     # The trim sits on outage 1's span and is credited on it, so on the Upgraded circuit tab the span is red and the trim's
@@ -5903,9 +6444,9 @@ def _testDefaultModelUpgradeRuns():
     assert cappedMethods[lineWork + 1] == ('The restoration times map shows one outage at a time. On the Existing circuit tab each load has its actual time out in the outage. On the Upgraded '
         'circuit tab each load has a weighted time, its time out when the outage happens on the upgraded circuit, averaged over the ways the outage can go there, times how often the '
         'outage still happens compared with the record, so it is not a time a customer sees when an upgrade makes the outage less frequent. In this run outage 1 happens 75% as often, so a '
-        'load out 296 min when it happens reads 222 min. The total customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the '
-        'Upgraded circuit tab the total reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever '
-        'it is 0 s.'), cappedMethods[lineWork + 1]
+        'load out 296 min when it happens reads 222 min. An outage\'s customer outage time is the sum of the loads\' times, one customer a load, sustained interruptions alone. On the '
+        'Upgraded circuit tab the customer outage time reads (weighted) when the upgrades make the outage less frequent or the outage can go more than one way there, and (actual) otherwise and whenever '
+        'it is zero.'), cappedMethods[lineWork + 1]
     # A run that would generate ties stops before anything is simulated when a backbone bus of a feeder has no usable
     # coordinates, here bus2017 moved to 0, 0 in the circuit's .omd. With Default Model Upgrades Off and the tests' tie no tie is
     # generated, so the same circuit runs, with no warning about its map.
@@ -5928,7 +6469,7 @@ def _testDefaultModelUpgradeRuns():
     ratesData = run(ratesLoc, {'outageSource': 'rates', 'failureRatesDataFileName': 'transformer_rates.csv'}, keep=True)
     ratesMethods = _methods(ratesLoc)
     assert ratesData['settings']['outageSource'] == 'rates' and ratesData['settings']['recordYears'] is None and len(ratesData['outages']) > 150 and ratesData['statistics']['months'] == []
-    # With failure rates the timeline is empty, and with nothing proposed the Upgraded circuit tab's statistics are the
+    # With failure rates the timeline is empty, and with nothing proposed the upgraded circuit's statistics are the
     # existing circuit's, its by cause and by failed component type its outages that happen, every one of them a fused
     # service transformer's equipment failure, and each outage gives no end, as it gives no start.
     assert ratesData['statistics']['causes'] == [] and ratesData['statistics']['existing'] == ratesData['statistics']['upgraded'] and ratesData['statistics']['existing']['timeline'] == {}
@@ -5958,10 +6499,10 @@ def _testDefaultModelUpgradeRuns():
     ratesColoring = json.loads(Path(ratesLoc, model.RUNTIME_DIR, 'color.omd').read_text())['attachments']['coloringFiles']
     assert not any(line.startswith('The restoration times map shows one outage at a time.') for line in ratesMethods) and all(
         ratesColoring[name]['columnLabels'] == {} and 'specialValues' not in ratesColoring[name] for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
-    # Its methods log ends in the 33 lines of its notes in the page's order, the reclosing note of failure rates, the None
-    # row's note and the Outage log's note on underground failures among them, and none on a tie the model generated, on
-    # generator-supported loads, since nothing is proposed, or on the outage timeline, which failure rates do not have.
-    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 6, 1, 0, 2, 2, 0, 1, 3, 0, 2, 4, 2] and ratesMethods[-33:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
+    # Its methods log ends in the 36 lines of its notes in the page's order, the reclosing note of failure rates, the None
+    # row's note and the Outage log's note on underground failures among them, and none on a tie the model generated, on the
+    # Annual cost reduction by upgrade chart or generator-supported loads, since nothing is proposed, or on the outage timeline, which failure rates do not have.
+    assert [len(ratesNotes[key]) for key in model.NOTE_NAMES] == [6, 2, 2, 0, 6, 1, 0, 2, 2, 0, 1, 6, 0, 2, 4, 2] and ratesMethods[-36:] == model.noteLines(ratesNotes), [len(ratesNotes[key]) for key in model.NOTE_NAMES]
     assert any(note.startswith('With failure rates, each input_failureRates.csv row\'s share_of_failures_cleared_by_reclosing') for note in ratesNotes['avoidedCosts'])
     assert any(note.startswith('The None row lists the outages') for note in ratesNotes['avoidedCosts'])
     assert (ratesMap.iloc[:, 1:4] != '').all().all() and (ratesMap['MAIFI_E (momentary events a year)'] == '').all() and set(ratesMap['SAIFI (interruptions a year)']) == {'0.00'}
@@ -5971,8 +6512,8 @@ def _testDefaultModelUpgradeRuns():
     # A GridLAB-D circuit: the co-op feeder with fuses, a record of three outages on two laterals, no candidate rows (the trim
     # and recloser stories of this run are generated options), and no customer file, since the bundled one names a load of
     # iowa240, so every load takes the class its phases give, all residential.
-    gldLoc = prepared(' on a GridLAB-D circuit', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,17106,overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\n'
-        'tree2,19501,overhead_line,2024-08-01 10:00,2024-08-01 13:00,vegetation\ngust,17106,overhead_line,2024-09-01 10:00,2024-09-01 10:02,wind_ice_heat\n',
+    gldLoc = prepared(' on a GridLAB-D circuit', {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,vegetation,2024-05-01 10:00,2024-05-01 13:00,17106,overhead_line\n'
+        'tree2,vegetation,2024-08-01 10:00,2024-08-01 13:00,19501,overhead_line\ngust,wind_ice_heat,2024-09-01 10:00,2024-09-01 10:02,17106,overhead_line\n',
         model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n'}, 'Olin Barre Fault')
     gldData = run(gldLoc, {'feederName1': 'Olin Barre Fault'})
     gldMethods = _methods(gldLoc)
@@ -6014,7 +6555,7 @@ def _testDefaultModelUpgradeRuns():
     assert len(noneOutages) == 3 and all(o['upgrades'] == ['None'] and o['totals'][1] == o['totals'][0] and o['totals'][0].endswith(' (actual)') for o in noneOutages)
     assert [line for line in noneMethods if line.startswith('The restoration times map shows one outage at a time.')] == [model.restorationMethod([], None, None)] and 'In this run' not in model.restorationMethod([], None, None)
     # Every output of the NPV section and the New equipment and labor costs section is there at $0, with no pie slice (the page
-    # draws one grey circle instead), and the Customer outage cost reductions by upgrade table's Total row avoids $0, with no upgrade and no
+    # draws one grey circle instead), and the Annual cost reduction by upgrade table's Total row avoids $0, with no upgrade and no
     # upgraded circuit's cost.
     assert all(value == 0 for part in noneData['upgradedNpv'].values() for value in part.values()) and noneData['upfrontBreakdown'] == [] and noneData['equipmentTables']['upgraded'] == []
     noneTotal = noneData['avoidedCostTable']['total']
@@ -6026,9 +6567,9 @@ def _testDefaultModelUpgradeRuns():
     # 75 A, is 1.8 times the 41.6 A feeder 3 carries at the peak 5 years out. A cold restoration through a tie from feeder 2
     # to bus3001 or bus3076 would put up to 65.7 A on the relay, the section below cb_203 counted twice, more than the 60 A
     # that are 80% of its pickup, so the relay refuses each one the search tries. The pair of the switch at l_2032_2033 and
-    # the tie from bus2034 to bus3001 then scores 0 at the first step, the search buys no tie and the run proposes the two
+    # the tie from bus2034 to bus3001 then scores 0 at the first step, the search buys no tie and the run proposes the three
     # custom user upgrades and five picks of its own, the fuse at l_2021_2022, a recloser at l_2003_2004 and generators at
-    # load_2029, load_2052 and load_2043, for $237,300, and one warning names the relay, the 10 ties whose restorations it
+    # load_2029, load_2052 and load_2043, for $246,300, and one warning names the relay, the 10 ties whose restorations it
     # refused, the tie from bus2034 to bus3001 among them, and its worst refusal, so the user learns that a setting of the file
     # cost the ties. The pairs whose
     # switch is pad-mounted gear on cable, at l_2053_2057, l_2057_2058 and l_2057_2059, are over the Budget at the switch's
@@ -6045,7 +6586,7 @@ def _testDefaultModelUpgradeRuns():
     relayData = run(relayLoc, {'budget': '250000'}, cleared=())
     relayLog = pd.read_csv(pJoin(relayLoc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
     relayPair = relayLog[(relayLog['step'] == '1') & (relayLog['option'] == 'Default model upgrade: switch at l_2032_2033 and tie bus2034 to bus3001')]
-    assert (relayData['summary'][1]['upfront_cost'], relayData['summary'][1]['customer_cost'], len({row['option'] for row in relayData['upgrades']})) == (237300.0, 101818.65, 7)
+    assert (relayData['summary'][1]['upfront_cost'], relayData['summary'][1]['customer_cost'], len({row['option'] for row in relayData['upgrades']})) == (246300.0, 101811.08, 8)
     assert relayPair[['marginal_benefit_cost_ratio', 'detail']].values.tolist() == [['0.0', '']] and not any('tie' in row['option'] for row in relayData['upgrades'])
     refusing = [w for w in _logged(relayLoc)['warning'] if 'refused restorations' in w]
     assert refusing == ['The breaker at cb_301, one of the circuit\'s own, refused restorations through 10 ties the run tried (tie_bus2017_bus3001, tie_bus2019_bus3001, '
@@ -6125,7 +6666,7 @@ def _testUserRuns():
     assert [buryMaps[name].at[component, f'Outage {e} (time out)'] for name in buryMaps for e, component in (('1', 'l_3038_3039'), ('2', 'l_2024_2025'), ('3', 'l_2026_2027'),
         ('3', 'l_2027_2032'))] == [model.FAILED_COMPONENT] * 8
     assert buryColoring[model.RESTORATION_UPGRADED_FILE]['specialValues'] == {model.FAILURE_PREVENTED: {'failed': False, 'colors': ['#566eee']}} and 'specialValues' not in buryColoring[model.RESTORATION_EXISTING_FILE]
-    assert buryOutages[3]['upgrades'] == ['Three-phase undergrounding (custom user upgrade 1) at l_2003_2004'] and buryOutages[3]['totals'][1] == '0 s (actual)', buryOutages[3]
+    assert buryOutages[3]['upgrades'] == ['Three-phase undergrounding (custom user upgrade 1) at l_2003_2004'] and buryOutages[3]['totals'][1] == '0.0 h (actual)', buryOutages[3]
     shutil.rmtree(buryLoc, ignore_errors=True)
     # With a Budget the custom user upgrades go in the best benefit/cost first while one still fits, with no floor. With a
     # $200,000 Budget the tests' tie ($222,750) never fits and is left out, a recloser at l_3030_3035 at the default price
@@ -6168,7 +6709,7 @@ def _testUserRuns():
     # assumed breaker, written into the upgraded circuit file as a Relay like the others, which clears the tree outage on its
     # second span, and the fuse at l_1_9101 heads its feeder, so the blink at its head blows it and its load waits the
     # Manual Switching Time for a crew. The upgraded circuit file solves in OpenDSS.
-    singleLoc = prepared(' with single-phase feeders', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + TEST_USER_TIE, model.DEFAULT_OUTAGES: bundledFile(model.DEFAULT_OUTAGES).read_text() + '5,l_9001_9002,overhead_line,2025-06-01 10:00:00,2025-06-01 13:00:00,vegetation\n6,l_1_9101,overhead_line,2025-07-01 10:00:00,2025-07-01 10:02:00,wind_ice_heat\n'})
+    singleLoc = prepared(' with single-phase feeders', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + TEST_USER_TIE, model.DEFAULT_OUTAGES: bundledFile(model.DEFAULT_OUTAGES).read_text() + '5,vegetation,2025-06-01 10:00:00,2025-06-01 13:00:00,l_9001_9002,overhead_line\n6,wind_ice_heat,2025-07-01 10:00:00,2025-07-01 10:02:00,l_1_9101,overhead_line\n'})
     omdPath = Path(singleLoc, model.DEFAULT_FEEDER + '.omd')
     omd = json.loads(omdPath.read_text())
     bus1 = next(ob for ob in omd['tree'].values() if ob.get('object') == 'bus' and ob.get('name') == 'bus1')
@@ -6192,8 +6733,8 @@ def _testUserRuns():
         'fault it clears blows it, a temporary one too, and its customers wait for a crew to replace it.') in list(_logged(singleLoc)['warning'])
     singleOutages = {e['outage_id']: e['results']['Existing circuit'] for e in singleData['outages']}
     assert (singleOutages['5']['device'], singleOutages['6']['device'], singleData['settings']['loads']) == ('l_1_9001', 'l_1_9101', 196)
-    singleOut = pd.read_csv(pJoin(singleLoc, 'existing_interruptions.csv'), dtype={'outage_id': str}).set_index(['outage_id', 'load'])['minutes']
-    assert (singleOut[('5', 'load_9002')], singleOut[('6', 'load_9101')]) == (180.0, 60.0) and len(singleOut.loc['5']) == len(singleOut.loc['6']) == 1
+    singleOut = pd.read_csv(pJoin(singleLoc, 'existing_interruptions.csv'), dtype={'outage_id': str}).set_index(['outage_id', 'load'])['duration_seconds']
+    assert (singleOut[('5', 'load_9002')], singleOut[('6', 'load_9101')]) == (10800.0, 3600.0) and len(singleOut.loc['5']) == len(singleOut.loc['6']) == 1
     upgradedCircuitLines = Path(singleLoc, model.UPGRADED_CIRCUIT_FILE).read_text().splitlines()
     assert any(line.startswith('new object=relay.or_l_1_9001 ') and 'monitoredobj=line.l_1_9001' in line for line in upgradedCircuitLines) and any(line.startswith('new object=fuse.f_9101 ') for line in upgradedCircuitLines)
     runner = model.PowerFlowExtent(model.Feeder(dssConvert.omdToTree(str(omdPath))), singleLoc)
@@ -6309,7 +6850,7 @@ def _testCombinedRuns():
     # the 143 cable spans in one row, and its note counts the 194 fuses the model assumes on service transformers. The Upgraded
     # circuit table runs by outage, outage 1's recloser and trim, outage 2's tie and fuse, then outage 3's pair of a switch and a
     # tie, generator and recloser, in the order they went in on each. The generator's row lists its three parts by type, and the
-    # tests' tie its line and three remote controls. In the Customer outage cost reductions by upgrade table the generator's Upgrade cell
+    # tests' tie its line and three remote controls. In the Annual cost reduction by upgrade table the generator's Upgrade cell
     # ends with its disconnect, and in the bill of materials its fuel is the gallons it burns a year at the Backup Fuel Price.
     defaultTables = defaultData['equipmentTables']
     assert [r['equipment'] for r in defaultTables['existing']] == ['Switch'] * 9 + ['Breaker (assumed)'] * 3 + ['Underground cable']
@@ -6345,7 +6886,7 @@ def _testCombinedRuns():
     # the methods log's last line on the map says so. The Upgrades lines of outage 2 hold the tests' tie, its name after its
     # type, and the remote control of each switch it has, each at its place.
     upgradedFileMap = pd.read_csv(Path(defaultLoc, model.RESTORATION_UPGRADED_FILE), index_col='name')
-    assert list(upgradedFileMap.columns[4:]) == [f'Outage {e} (time out)' for e in '1234'] and defaultLogNotes['restorationMap'][2:] == [
+    assert list(upgradedFileMap.columns[4:]) == [f'Outage {e} (time out)' for e in '1234'] and defaultLogNotes['restorationMap'][3:] == [
         'On the upgraded circuit outage 1 happens 75% as often as before.']
     tieLines = [line for line in defaultData['maps']['restoration']['outages'][1]['upgrades'] if 'custom user upgrade 1' in line or line.startswith('Remote control')]
     assert tieLines[0] == 'Tie (custom user upgrade 1) at bus2026 to bus3001' and 'Remote control at a switch at cb_202' in tieLines, tieLines
@@ -6399,7 +6940,7 @@ def _testCombinedRuns():
     assert abs(sum(m['upfront_cost_per_year'] + m['maintenance_cost_per_year'] + (m['annual_cost'] if m['upgrade'] == 'fuel' else 0) for m in altData['upgrades']) - altData['summary'][1]['annual_cost']) < 0.05
     assert len(altData['generatorLoads']['rows']) == len(altData['settings']['loadsWithGenerators']) and abs(altTable['total']['upgraded_cost'] - altData['summary'][1]['customer_cost']) < 0.05
     assert altData['summary'][0]['utility_materials'] > 0 and altData['summary'][0]['credit_cost'] > 0 and all(len(altData['mapColumns'][name]) == 4 + len(altData['outages']) for name in (model.RESTORATION_EXISTING_FILE, model.RESTORATION_UPGRADED_FILE))
-    # With an Outage Credit the notes on the utility side of the Customer costs vs. utility costs chart have the credits
+    # With an Outage Credit the notes on the utility side of the Annual outage costs section's chart have the credits
     # note too, last.
     assert len(altNotes['utilityCosts']) == 3 and altNotes['utilityCosts'][2].startswith('Outage credits: ') and '(this run: $10.00 per customer)' in altNotes['utilityCosts'][2]
     altBase = altData['summary'][0]
@@ -6433,6 +6974,10 @@ def _testCombinedRuns():
     assert model.GENERATOR_NOTE in altNotes['avoidedCosts'] and altGeneratorRows and all(r['parts'][-1] == {'line': 'Generator disconnect'} for r in altGeneratorRows)
     survival = pd.read_csv(pJoin(altLoc, model.GENERATOR_SURVIVAL_FILE))
     assert len(survival) == len(altGenerators) * model.SURVIVAL_HORIZON_HOURS and set(survival['load']) == set(altGenerators)
+    # Its times are in seconds, each generator's outage lengths by the hour, and its runtime is the one the page shows in hours.
+    runtimes = {r['load']: r['runtime_hours'] for r in altData['generatorLoads']['rows']}
+    assert not any('hours' in column or 'minutes' in column for column in survival) and all(rows['duration_seconds'].tolist() == [3600 * h for h in range(1, model.SURVIVAL_HORIZON_HOURS + 1)]
+        and abs(rows['fuel_seconds_at_average_load'].iloc[0] / 3600 - runtimes[load]) < 0.051 for load, rows in survival.groupby('load'))
     # With a Budget the trials of the custom user upgrades are the search log's first rows, at step 0, and the search's steps
     # keep their numbers (item 195b). The defaults with Tie A, custom user upgrade 1, at $111,750 and Tie B, custom user
     # upgrade 2, at $105,850, each a tie at the default prices, and a Budget of $150,000, which fits either and not both. Tie A
@@ -6454,6 +6999,81 @@ def _testCombinedRuns():
         'fit.') in pickMethods
     for loc in (defaultLoc, altLoc, pickLoc):
         shutil.rmtree(loc, ignore_errors=True)
+
+
+def _testWorkingDirectory():
+    ''' A run leaves the process in the directory it was in and OpenDSS's data path at the one it had, though OpenDSS moves both
+	into the runtime directory, which the run deletes. A data path that is gone before the run is the process's directory
+	after it. '''
+    loc = _prepared(' for the working directory')
+    before = os.getcwd()
+    kept, gone = Path(tempfile.mkdtemp(dir=runsDir())), Path(tempfile.mkdtemp(dir=runsDir()))
+    try:
+        for path, after in ((kept, kept), (gone, runsDir())):
+            opendss.dss.Basic.DataPath(str(path))
+            os.chdir(runsDir())
+            if path == gone:
+                gone.rmdir()
+            _run(loc, {'defaultModelUpgrades': 'off'}, cleared=())
+            assert os.getcwd() == os.path.realpath(runsDir()), os.getcwd()
+            assert os.path.realpath(opendss.dss.Basic.DataPath()) == os.path.realpath(after), opendss.dss.Basic.DataPath()
+    finally:
+        os.chdir(before)
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+def _underFloorNumbers(loc):
+    ''' The warnings on custom user upgrades that do not pay in a run's warnings log, in its order, as [(the custom user upgrade's
+	name, its description, what it does, the dollars it saves or adds, the dollars it costs)], every one in the form of
+	underFloorWarnings with the floor 1. '''
+    form = re.compile(r'Custom user upgrade (\d+) \((.*)\) (saves|raises the customers\' cost of outages by) \$([\d,]+) a year and costs \$([\d,]+) a year, under the Benefit/Cost Floor of 1\. '
+        r'It is installed because it is in the Custom User Upgrades file\.')
+    found = [form.fullmatch(w) for w in _logged(loc)['warning'] if 'It is installed because it is in' in w]
+    assert all(found), _logged(loc)['warning'].tolist()
+    return [(f'custom user upgrade {m[1]}', m[2], m[3], int(m[4].replace(',', '')), int(m[5].replace(',', ''))) for m in found]
+
+
+def _testUnderFloorRuns():
+    ''' The warning on a custom user upgrade that is installed though it does not pay (underFloorWarnings), in full runs with Default
+	Model Upgrades Off, on the 13-outage record without a Budget and with one, and on failure rates. '''
+    header = ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n'
+    # The sectionalizer of 1 opens where the breaker above it would have reclosed, so it raises the cost of outages. The generator of
+    # 2 saves little. 3, the trim of the bundled file, pays. 4 and 5 are free, and 4, a fuse above no outage, saves nothing, while
+    # 5, trimming where a tree fell, saves something at no cost.
+    rows = ('1,,sectionalizer,bus3005,bus3008,1000\n2,"Generator for the home, load 3056",generator,t_bus3056_l,,9000\n3,Trimming on the backbone of feeder 3,vegetation,bus3030,bus3053,\n'
+        '4,A fuse from the stock,fuse,bus3076,bus3077,0\n5,Trimming by the line crew,vegetation,bus3030,bus3040,0\n')
+    loc = _prepared(' with upgrades that do not pay', {**_record(model.TEST_OUTAGES), model.DEFAULT_CUSTOM_USER_UPGRADES: header + rows})
+    settings = {'defaultModelUpgrades': 'off'}
+    data = _run(loc, settings)
+    under = _underFloorNumbers(loc)
+    assert [(name, does) for name, _, does, _, _ in under] == [('custom user upgrade 1', 'raises the customers\' cost of outages by'), ('custom user upgrade 2', 'saves'), ('custom user upgrade 4', 'saves')], under
+    # The file's own description stands in the brackets, and the model's for a row without one.
+    assert [description for _, description, *_ in under] == ['new sectionalizer at l_3005_3008', 'Generator for the home, load 3056', 'A fuse from the stock'] and under[0][3] > 0 and under[1][4] > 900 and under[2][3:] == (0, 0)
+    assert data['upgradedSet']['count'] == 5 and data['loggedWarnings'] == len(_logged(loc))
+    # With a Budget the warning's numbers are those of the log's row at which the upgrade went in, in the order they went in, and the
+    # one the Budget leaves out has its own warning alone.
+    capped = _run(loc, {**settings, 'budget': '20000'}, cleared=('customers',))
+    log = pd.read_csv(Path(loc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
+    accepted = log[(log['step'] == '0') & (log['verdict'] == 'accepted')]
+    poor = [(row['option'], round(float(row['marginal_avoided_cost'])), round(float(row['marginal_annual_cost']))) for _, row in accepted.iterrows() if row['marginal_benefit_cost_ratio'] != '' and
+        float(row['marginal_benefit_cost_ratio']) < 1]
+    under = [(name, saved if does == 'saves' else -saved, cost) for name, _, does, saved, cost in _underFloorNumbers(loc)]
+    assert under == poor and {name for name, *_ in under} == {f'custom user upgrade {n}' for n in (1, 2, 4)} and capped['upgradedSet']['count'] == 5, (under, poor)
+    tight = _run(loc, {**settings, 'budget': '8000'}, cleared=('customers',))
+    left = [w for w in _logged(loc)['warning'] if w.startswith('The Budget of $8,000 leaves out')]
+    assert len(left) == 1 and 'custom user upgrade 2 ($9,000)' in left[0] and 'custom user upgrade 2' not in {name for name, *_ in _underFloorNumbers(loc)} and tight['upgradedSet']['count'] < 5
+    # The warning names the run's own Benefit/Cost Floor, which the generator reaches here.
+    low = _run(loc, {**settings, 'benefitCostFloor': '0.001'}, cleared=('customers',))
+    said = [w for w in _logged(loc)['warning'] if 'It is installed because it is in' in w]
+    assert low['settings']['benefitCostFloor'] == 0.001
+    assert [w.split(' (')[0] for w in said] == ['Custom user upgrade 1', 'Custom user upgrade 4'] and all('under the Benefit/Cost Floor of 0.001. It is' in w for w in said), said
+    # On failure rates the rule is the same. The trim saves too little there, and the free fuse saves something.
+    ratesLoc = _prepared(' with upgrades that do not pay on failure rates', {model.DEFAULT_CUSTOM_USER_UPGRADES: header + rows})
+    rates = _run(ratesLoc, {**settings, 'outageSource': 'rates'}, cleared=('customers',))
+    assert [(name, does) for name, _, does, _, _ in _underFloorNumbers(ratesLoc)] == [('custom user upgrade 1', 'raises the customers\' cost of outages by'), ('custom user upgrade 2', 'saves'),
+        ('custom user upgrade 3', 'saves')] and rates['settings']['outageSource'] == 'rates', _underFloorNumbers(ratesLoc)
+    for name in (loc, ratesLoc):
+        shutil.rmtree(name, ignore_errors=True)
 
 
 def _testNoUpgradesError():
@@ -6526,7 +7146,7 @@ def _testRemovedFiles():
     # A GridLAB-D circuit's run with the Custom User Upgrades file cleared equals the run with its header row alone, its warning
     # saying that the run has no such file. With Default Model Upgrades Off the run stops with the error of a file that lists
     # no upgrade.
-    gldOutages = {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,17106,overhead_line,2024-05-01 10:00,2024-05-01 13:00,vegetation\n'}
+    gldOutages = {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\ntree1,vegetation,2024-05-01 10:00,2024-05-01 13:00,17106,overhead_line\n'}
     gldHeaderLoc = prepared(' on a GridLAB-D circuit with the header row', {**gldOutages, model.DEFAULT_CUSTOM_USER_UPGRADES: upgradesHeader}, 'Olin Barre Fault')
     gldHeader = run(gldHeaderLoc, {'feederName1': 'Olin Barre Fault'})
     gldRemovedLoc = prepared(' on a GridLAB-D circuit with the upgrades cleared', gldOutages, 'Olin Barre Fault')
@@ -6540,6 +7160,823 @@ def _testRemovedFiles():
         'to the file.', model.work, gldRemovedLoc, {**_runInputs(gldRemovedLoc), 'defaultModelUpgrades': 'off'})
     for loc in (headerLoc, removedLoc, gldHeaderLoc, gldRemovedLoc):
         shutil.rmtree(loc, ignore_errors=True)
+
+
+ISLANDS_HEADER = 'island_name,boundary_component_name,load_name\n'
+SMALL_ISLANDS = ISLANDS_HEADER + 'MG,sw_mg,load_crit\nmg,sw_mg,load_soft\nDeep,sw_deep,load_deep\n'
+
+
+def _islandHours(names, default=2.0, changes=None):
+    ''' The text of an island hours file for islands of these names, every hour default but for changes ({(island, a time as
+	"2023-03-05 10:00" on a year of 365 days): hours}). '''
+    rows = [[default] * len(names) for _ in range(8760)]
+    for (name, time), hours in (changes or {}).items():
+        when = pd.Timestamp(time)
+        rows[(when.dayofyear - 1) * 24 + when.hour][names.index(name)] = hours
+    return ','.join(names) + '\n' + ''.join(','.join(f'{h:g}' for h in row) + '\n' for row in rows)
+
+
+def _islands(feeder, workDir, text=SMALL_ISLANDS, hours=None, critical='', shedding=False, warnings=None):
+    ''' The islands of these texts of the islands file, the hours file and the critical loads (names separated by spaces). '''
+    loads = model.readCriticalLoads(_written(workDir / 'criticalLoads.csv', 'load_name\n' + ''.join(name + '\n' for name in critical.split())), feeder)
+    return model.readIslands(_written(workDir / 'islands.csv', text), _written(workDir / 'islandHours.csv', hours or _islandHours(['MG', 'Deep'])), feeder, loads, shedding, warnings)
+
+
+def _testIslandFiles(workDir):
+    ''' The islands, island hours and critical loads files, what each gives and every error and warning. '''
+    feeder = model.Feeder(copy.deepcopy(SMALL_TREE), [])
+    read = lambda text=SMALL_ISLANDS, **kwargs: _islands(feeder, workDir, text, **kwargs)
+    # Names in any letter case are one island, a load may carry its class, and an island inside another is cut out of it, so
+    # the outer one holds neither the inner boundary nor what lies behind it. No boundary is inside an island.
+    outer, inner = read()
+    assert [o.name for o in (outer, inner)] == ['island MG', 'island Deep'] and outer.origin == 'island' and outer.upfront() == 0 and outer.annualCost(0.07) == 0
+    mg, deep = outer.upgrades[0], inner.upgrades[0]
+    assert (mg.component, mg.loads, mg.served) == ('line.sw_mg', ['load_crit', 'load_soft'], ['load_crit', 'load_soft']) and mg.system.inside == {'line.l_in'} and deep.system.inside == set()
+    assert mg.row(0.07)['upfront_cost'] == mg.row(0.07)['annual_cost'] == 0 and mg.row(0.07)['life_years'] is None
+    alone = read(ISLANDS_HEADER + 'MG,line.SW_MG,load.load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n', hours=_islandHours(['MG']))[0].upgrades[0]
+    assert alone.system.inside == {'line.l_in', 'line.sw_deep'}
+    # With shedding an island carries its critical loads alone, and one without any carries nothing, with a warning. A load
+    # behind a boundary that the file leaves out gets a warning.
+    warnings = []
+    shed = read(critical='load_crit load_out', shedding=True, warnings=warnings)
+    assert [o.upgrades[0].served for o in shed] == [['load_crit'], []] and [o.upgrades[0].loads for o in shed] == [['load_crit', 'load_soft'], ['load_deep']]
+    assert warnings == ['Island Load Shedding is On and island Deep has no critical load, so it carries nothing.'], warnings
+    warnings = []
+    read(ISLANDS_HEADER + 'MG,sw_mg,load_crit\n', hours=_islandHours(['MG']), warnings=warnings)
+    assert warnings == ['2 load(s) on the load side of sw_mg, the boundary of island MG, are not in islands.csv (load_deep, load_soft), so the island does not carry them.'], warnings
+    # Every error of the islands file names its line.
+    for text, words in (
+            ('MG,sw_none,load_crit', 'line 2: the circuit has no element named "sw_none".'),
+            ('MG,sw_mg,load_none', 'line 2: the circuit has no load named "load_none".'),
+            ('MG,sw_mg,', 'line 2: load_name is required.'),
+            (',sw_mg,load_crit', 'line 2: island_name is required.'),
+            ('MG,sw_mg,load_out', 'line 2: load load_out is not on the load side of sw_mg, the boundary of island MG.'),
+            ('MG,sw_mg,load_crit\nMG,l_in,load_soft', 'line 3: island MG has the boundary l_in here and sw_mg on line 2; the rows of one island share its boundary.'),
+            ('MG,sw_mg,load_crit\nB,sw_mg,load_soft', 'line 3: sw_mg is already the boundary of island MG (line 2).'),
+            ('MG,sw_mg,load_crit\nDeep,sw_deep,load_crit', 'line 3: load load_crit is already in island MG (line 2).'),
+            ('MG,sw_mg,load_deep\nDeep,sw_deep,load_soft', 'line 2: load load_deep is behind sw_deep, the boundary of island Deep inside island MG, so it can only be in island Deep.'),
+            ('', 'Islands file islands.csv lists no island. Add a row for each load of an island or clear the file.')):
+        _raises(words, read, ISLANDS_HEADER + text + '\n')
+    _raises('must have exactly the columns island_name, boundary_component_name, load_name.', read, 'island_name,load_name\nMG,load_crit\n')
+    # A second line beside the boundary keeps the island connected, and an open one carries no power.
+    beside = model.Feeder(copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.sw_beside'}], [])
+    _raises('sw_beside joins the same buses as sw_mg, so opening sw_mg does not cut the island off.', _islands, beside, workDir)
+    openTree = copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.sw_open', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}]
+    _raises('sw_open carries no power in the circuit as uploaded, so it cannot be the boundary of an island.', _islands, model.Feeder(openTree, []), workDir, ISLANDS_HEADER + 'MG,sw_open,load_deep\n')
+    # The hours file has a column per island, 8,760 rows and hours from 0 to 8,760, and neither file stands without the other.
+    _raises('Island hours file islandHours.csv must have exactly the columns mg, deep. Missing: deep.', read, hours=_islandHours(['MG']))
+    _raises('Not read by the model: other.', read, hours=_islandHours(['MG', 'Deep', 'Other']))
+    _raises('must have 8,760 rows after its header, one for each hour of a 365-day year; it has 8,759.', read, hours=_islandHours(['MG', 'Deep']).rsplit('\n', 2)[0] + '\n')
+    _raises('line 2, Deep must be a number from 0 to 8760; got "8761".', read, hours=_islandHours(['MG', 'Deep'], changes={('Deep', '2023-01-01 00:00'): 8761}))
+    _raises('line 2, MG must be a number from 0 to 8760; got "-1".', read, hours=_islandHours(['MG', 'Deep'], changes={('MG', '2023-01-01 00:00'): -1}))
+    _raises('and no island hours file, so the model cannot tell how long an island carries its loads.', model.readIslands, workDir / 'islands.csv', None, feeder)
+    _raises('and no islands file, so its hours belong to no island.', model.readIslands, None, workDir / 'islandHours.csv', feeder)
+    assert model.readIslands(None, None, feeder) == [] and model.readCriticalLoads(None, feeder) == set()
+    _raises('line 3: load LOAD_CRIT is listed again (first on line 2).', read, critical='load_crit LOAD_CRIT')
+    _raises('the circuit has no load named "load_none".', read, critical='load_none')
+    # The hours of a start go by month, day and hour on a 365-day year, February 29 taking February 28's.
+    hourOf = model.IslandSystem.hourOf
+    assert [hourOf(pd.Timestamp(t)) for t in ('2023-01-01 00:59', '2024-02-28 08:15', '2024-02-29 08:15', '2024-03-01 08:15', '2023-03-01 08:15', '2024-12-31 23:00')] == [0, 1400, 1400, 1424, 1424, 8759]
+
+
+def _islandEvaluator(outages, workDir, touching=True, **kwargs):
+    ''' An evaluator of the small circuit whose outages put out the loads below the failed element until the repair, with the
+	Momentary Threshold of 200 seconds, and its Result with the islands of _islands(kwargs). outages are [(id, element,
+	start or None, minutes)]. '''
+    feeder = model.Feeder(copy.deepcopy(SMALL_TREE), [])
+    customers = model.Customers(feeder, None)
+    p = model.readInputs({**model.defaultInputs(), 'momentaryMinutes': str(200 / 60)})
+    made = [model.Outage(i, element, minutes, 'equipment', 0.5, 'history' if start else 'rates', start=pd.Timestamp(start) if start else None) for i, element, start, minutes in outages]
+    evaluator = model.Evaluator(feeder, customers, model.OutageSet(made, touching=touching), DownstreamExtent(feeder, momentaryMinutes=p['momentaryMinutes']), model.buildCosts(p, customers, feeder),
+        settings={'momentaryMinutes': p['momentaryMinutes']})
+    islands = _islands(feeder, workDir, **kwargs)
+    return evaluator, evaluator.evaluate(model.UpgradeSet('Upgraded circuit', [m for option in islands for m in option.upgrades]), details=True), islands
+
+
+def _stretchesOf(result, load):
+    ''' A load's stretches in a Result, [(outage id, minutes from the first outage's start, minutes, kind)] rounded to a hundredth. '''
+    rows = [(t0 + pd.Timedelta(minutes=start), i, end - start, kind) for outcome in result.groups for i, name, t0, start, end, kind, _ in outcome.stretches if name == load]
+    first = min(e[2] for outcome in result.groups for e in outcome.stretches)
+    return [(i, round((start - first).total_seconds() / 60, 2), round(minutes, 2), kind) for start, i, minutes, kind in sorted(rows)]
+
+
+def _testIslands(workDir):
+    ''' What an island does in an outage, against stretches worked out by hand on the small circuit. '''
+    run = lambda outages, **kwargs: _islandEvaluator(outages, workDir, **kwargs)[1]
+    main, mid = 'line.l_main', 'line.l_in'
+    # A five-hour outage above the island, two hours of cover. The carried loads are out for the 10-second takeover, carried
+    # until two hours after the start and then out until the repair, and the load outside is out whole.
+    day = '2023-03-05 10:30'
+    result = run([('1', main, day, 300)])
+    ridden = [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 119.83, 'fed'), ('1', 120.0, 180.0, 'ranOut')]
+    assert _stretchesOf(result, 'load_crit') == _stretchesOf(result, 'load_soft') == _stretchesOf(result, 'load_deep') == ridden, _stretchesOf(result, 'load_crit')
+    assert _stretchesOf(result, 'load_out') == [('1', 0.0, 300.0, 'out')]
+    assert result.totals['upfront_cost'] == result.totals['annual_cost'] == result.totals['fuel_cost'] == 0
+    # Four sustained and three momentary interruptions half a time a year over four customers.
+    assert abs(result.totals['saifi'] - 0.5) < 1e-12 and abs(result.totals['maifi'] - 0.5 * 3 / 4) < 1e-12 and abs(result.totals['saidi'] - 0.5 * (300 + 3 * 180) / 4) < 1e-9
+    # With shedding the critical load alone is carried, and the shed one is out exactly as without the island.
+    shed = run([('1', main, day, 300)], critical='load_crit', shedding=True)
+    assert _stretchesOf(shed, 'load_crit') == ridden and _stretchesOf(shed, 'load_soft') == _stretchesOf(shed, 'load_deep') == [('1', 0.0, 300.0, 'out')]
+    # The hours are those of the hour the outage starts in, February 29 as February 28 and March 1 of a leap year as its own.
+    hours = _islandHours(['MG', 'Deep'], changes={('MG', '2023-02-28 08:00'): 3, ('MG', '2023-03-01 08:00'): 1})
+    fed = lambda start: [m for _, _, m, kind in _stretchesOf(run([('1', main, start, 600)], hours=hours), 'load_crit') if kind == 'fed']
+    assert (fed('2024-02-29 08:15'), fed('2024-02-28 08:59'), fed('2024-03-01 08:00'), fed('2024-03-01 09:00')) == ([179.83], [179.83], [59.83], [119.83])
+    # Hours that reach the end leave the takeover alone, and no hours leave the load out whole.
+    assert _stretchesOf(run([('1', main, day, 120)]), 'load_crit') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 119.83, 'fed')]
+    assert _stretchesOf(run([('1', main, day, 120)], hours=_islandHours(['MG', 'Deep'], 0)), 'load_crit') == [('1', 0.0, 120.0, 'ranOut')]
+    # An interruption of the Momentary Threshold's 200 seconds is momentary, and the island does not act.
+    assert _stretchesOf(run([('1', main, day, 200 / 60)]), 'load_crit') == [('1', 0.0, 3.33, 'out')] and len(_stretchesOf(run([('1', main, day, 201 / 60)]), 'load_crit')) == 2
+    # A fault inside the island gets no cover, though the island inside it still covers its own load, and a fault of the
+    # boundary itself gets cover.
+    inside = run([('1', mid, day, 60)])
+    assert _stretchesOf(inside, 'load_soft') == [('1', 0.0, 60.0, 'out')] and _stretchesOf(inside, 'load_crit') == [] and [k for *_, k in _stretchesOf(inside, 'load_deep')] == ['takeover', 'fed']
+    assert [k for *_, k in _stretchesOf(run([('1', 'line.sw_mg', day, 60)]), 'load_soft')] == ['takeover', 'fed']
+    # A load that fails itself gets none, and the island still carries the others.
+    both = run([('1', ['load_soft', main], day, 60)])
+    assert _stretchesOf(both, 'load_soft') == [('1', 0.0, 60.0, 'out')] and [k for *_, k in _stretchesOf(both, 'load_crit')] == ['takeover', 'fed']
+    # Outages that overlap share the first one's hours. The second starts 200 minutes in, when the two hours are over, though
+    # its own hour has nine.
+    nine = _islandHours(['MG', 'Deep'], changes={('MG', '2023-03-05 12:00'): 9, ('MG', '2023-03-05 13:00'): 9})
+    overlap = run([('1', main, day, 300), ('2', 'line.sw_mg', '2023-03-05 13:50', 300)], hours=nine)
+    assert _stretchesOf(overlap, 'load_crit') == ridden[:2] + [('1', 120.0, 380.0, 'ranOut')], _stretchesOf(overlap, 'load_crit')
+    # Outages that touch share them too, 20 minutes left for the second, and their interruptions count apart. A minute between
+    # them starts the second one's own nine hours.
+    touch = run([('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150)], hours=nine)
+    assert _stretchesOf(touch, 'load_crit') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 99.83, 'fed'), ('2', 100.0, 0.17, 'takeover'), ('2', 100.17, 19.83, 'fed'), ('2', 120.0, 130.0, 'ranOut')]
+    assert _stretchesOf(touch, 'load_out') == [('1', 0.0, 100.0, 'out'), ('2', 100.0, 150.0, 'out')]
+    gap = run([('1', main, day, 100), ('2', main, '2023-03-05 12:11', 150)], hours=nine)
+    assert _stretchesOf(gap, 'load_crit')[2:] == [('2', 101.0, 0.17, 'takeover'), ('2', 101.17, 149.83, 'fed')]
+    # An outage inside the island neither starts nor joins a backup window, so the two outside it that it bridges have a window
+    # each. The load is out while it lasts, credited to it, and comes back a takeover after it.
+    bridged = run([('1', main, day, 100), ('2', mid, '2023-03-05 12:00', 60), ('3', main, '2023-03-05 12:20', 200)], hours=nine)
+    assert _stretchesOf(bridged, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 89.83, 'fed'), ('2', 90.0, 60.17, 'out'), ('2', 150.17, 159.83, 'fed')], _stretchesOf(bridged, 'load_soft')
+    # The hours run on through an outage inside the island. One that ends within the two hours leaves the rest of them, and one that
+    # ends just as they do leaves none, so the interruption goes on as one.
+    during = run([('1', main, day, 300), ('2', mid, '2023-03-05 11:00', 30)])
+    assert _stretchesOf(during, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 29.83, 'fed'), ('2', 30.0, 30.17, 'out'), ('2', 60.17, 59.83, 'fed'), ('1', 120.0, 180.0, 'ranOut')], _stretchesOf(during, 'load_soft')
+    until = run([('1', main, day, 300), ('2', mid, '2023-03-05 11:30', 60)])
+    assert _stretchesOf(until, 'load_soft') == [('1', 0.0, 0.17, 'takeover'), ('1', 0.17, 59.83, 'fed'), ('2', 60.0, 240.0, 'out')], _stretchesOf(until, 'load_soft')
+    # A load that two overlapping outages put out has one interruption, in the first of them, and one for each of two that touch.
+    def existing(outages):
+        evaluator = _islandEvaluator(outages, workDir)[0]
+        return _stretchesOf(evaluator.details(evaluator.existingResult()), 'load_soft')
+    assert existing([('1', main, day, 60), ('2', main, '2023-03-05 11:00', 60)]) == [('1', 0.0, 90.0, 'out')] and existing([('1', main, day, 60), ('2', main, '2023-03-05 11:30', 60)]) == [('1', 0.0, 60.0, 'out'), ('2', 60.0, 60.0, 'out')]
+    # A load with a generator of its own too is carried by either, here by the generator once the island's hours are over, and
+    # through a fault inside the island.
+    evaluator, _, islands = _islandEvaluator([('1', main, day, 300), ('2', mid, '2023-04-05 10:30', 60)], workDir)
+    generator = model.BackupDER('gen', 'generator', 'load_soft', 100.0, 0.0, 20.0, 0.0, evaluator.feeder, kw=20, fuelGal=500)
+    paired = evaluator.evaluate(model.UpgradeSet('Upgraded circuit', [m for option in islands for m in option.upgrades] + [generator]), details=True)
+    assert [(i, m, k) for i, _, m, k in _stretchesOf(paired, 'load_soft')] == [('1', 0.17, 'takeover'), ('1', 299.83, 'fed'), ('2', 0.17, 'takeover'), ('2', 59.83, 'fed')]
+    assert _stretchesOf(paired, 'load_crit') == ridden and paired.totals['fuel_gallons'] > 0
+    # The existing circuit is the same with outages that touch in one group and apart.
+    outages = [('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150), ('3', mid, '2023-03-05 13:00', 500)]
+    grouped, apart = (_islandEvaluator(outages, workDir, touching=touching)[0] for touching in (True, False))
+    assert [len(e.groups) for e in (grouped, apart)] == [1, 2] and grouped.outages.overlaps == apart.groups
+    assert all(abs(grouped.existingResult().totals[key] - value) < 1e-9 for key, value in apart.existingResult().totals.items() if value is not None)
+    assert grouped.groupNotes == apart.groupNotes and len(grouped.groupNotes) == 1
+    # An outage without a start tries 24 start hours over the year, half of them one hour of cover and half ten here, so a
+    # two-hour outage leaves an hour of it half the time.
+    rows = [[1 if k // 365 % 2 else 10] * 2 for k in range(8760)]
+    rates = run([('1', main, None, 120)], hours='MG,Deep\n' + ''.join(f'{a},{b}\n' for a, b in rows))
+    crit = rates.interruptions[rates.interruptions['load'] == 'load_crit']
+    alone = _islandEvaluator([('1', main, None, 120)], workDir)[0]
+    outside = [result.interruptions[result.interruptions['load'] == 'load_out'].reset_index(drop=True) for result in (rates, alone.details(alone.existingResult()))]
+    assert outside[0].groupby('minutes')['outages_per_year'].sum().to_dict() == outside[1].groupby('minutes')['outages_per_year'].sum().to_dict() == {120.0: 0.5}
+    assert abs(crit.loc[crit['minutes'] > 1, 'outages_per_year'].sum() - 0.25) < 1e-12 and set(crit['minutes'].round(2)) == {0.17, 60.0} and not any(o.stretches for o in rates.groups)
+
+
+def _testMomentaryIslands(workDir):
+    ''' An interruption of exactly the Momentary Threshold is momentary in the results of a record with an island too, year by year,
+	and the island does not act for it, however its times on the timeline of overlapping outages are rounded
+	(Evaluator._endOf). One a microsecond longer is sustained. '''
+    threshold, takeover, day = 200 / 60, model.GENERATOR_TAKEOVER_MINUTES, pd.Timestamp('2023-03-05 00:00')
+    def results(outages):
+        # The stretches of load_crit with its island and each circuit's (sustained, momentary) interruptions of all customers in 2023.
+        evaluator, result, islands = _islandEvaluator(outages, workDir, hours=_islandHours(['MG', 'Deep']))
+        source = model.HistoryRecord('')
+        # The evaluator's outages happen half a time a year, once in a record of two years.
+        source.years, source.firstYear, source.lastYear = 2, 2023, 2024
+        years = model.recordResults(evaluator.feeder, evaluator.customers, evaluator.outages, source, evaluator.details(evaluator.existingResult()), result, threshold, (), islands)[0]['years']
+        return _stretchesOf(result, 'load_crit'), [tuple(round(years[0][circuit][key] * evaluator.customers.total, 6) for key in ('saifi', 'maifi')) for circuit in ('existing', 'upgraded')]
+    # A day without load_deep, whose island lasts two hours, and 60 short outages of the other island's boundary within it, which
+    # put out load_crit and load_soft.
+    starts = [day + pd.Timedelta(seconds=401 * k + 1) for k in range(60)]
+    assert any((offset + threshold) - offset > threshold for offset in ((start - day).total_seconds() / 60 for start in starts))
+    record = lambda minutes: [('long', 'line.sw_deep', str(day), 1440)] + [(str(k), 'line.sw_mg', str(start), minutes) for k, start in enumerate(starts)]
+    stretches, counts = results(record(threshold))
+    assert {kind for *_, kind in stretches} == {'out'} and len(stretches) == 60 and counts == [(1, 120), (1, 121)], (stretches[:3], counts)
+    stretches, counts = results(record(threshold + 1 / 6e7))
+    assert {kind for *_, kind in stretches} == {'takeover', 'fed'} and counts == [(121, 0), (1, 121)], (stretches[:3], counts)
+    # What is left once the two hours end, and a time out that is a fault inside the island and the takeover after it.
+    for extra, crit in ((0, (0, 2)), (1 / 6e7, (1, 1))):
+        stretches, counts = results([('1', 'line.l_main', str(day), 120 + threshold + extra)])
+        assert [kind for *_, kind in stretches] == ['takeover', 'fed', 'ranOut'] and counts == [(4, 0), (1 + 3 * crit[0], 3 * crit[1])], counts
+    for extra, soft in ((0, (0, 2)), (1 / 6e7, (1, 1))):
+        _, counts = results([('1', 'line.sw_mg', str(day), 100), ('2', 'line.l_in', str(day + pd.Timedelta(seconds=1987)), threshold - takeover + extra)])
+        assert counts[1] == (soft[0], soft[1] + 2), counts
+
+
+def _testRecordResults(workDir):
+    ''' A record's results by year, month, outage and category of load, against numbers worked out by hand on the small circuit. '''
+    # Outage 1 lasts 180 minutes over New Year, an hour of it in 2023. The island carries load_crit for two hours, so it is out
+    # for the takeover in December and for the last hour in January. Outage 2 is momentary, 200 seconds, and alone in its month,
+    # and outage 3 fails the span inside the island for 60 minutes.
+    evaluator, result, islands = _islandEvaluator([('1', 'line.l_main', '2023-12-31 23:00', 180), ('2', 'line.l_main', '2024-03-01 00:00', 200 / 60), ('3', 'line.l_in', '2024-05-02 00:00', 60)], workDir,
+        text=ISLANDS_HEADER + 'MG,sw_mg,load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n', hours=_islandHours(['MG']), critical='load_crit load_out', shedding=True)
+    feeder, source = evaluator.feeder, model.HistoryRecord('')
+    source.years, source.firstYear, source.lastYear = 2, 2023, 2024
+    tables, files = model.recordResults(feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), result, 200 / 60, {'load_crit', 'load_out'}, islands)
+    near = lambda row, **values: all(abs(row[key] - value) < 1e-6 for key, value in values.items())
+    first, second = tables['years']
+    assert [(r['year'], r['outages']) for r in tables['years']] == [(2023, 1), (2024, 2)]
+    # 2023: four loads out 180 minutes, all counted in the start year, and an hour of each before midnight.
+    assert near(first['existing'], saidi=180, saifi=1, caidi=180, maifi=0, asai=1 - 240 / (4 * 365 * 1440))
+    # 2024: two loads out 60 minutes and four momentary interruptions, and the two hours of outage 1 after midnight.
+    assert near(second['existing'], saidi=30, saifi=0.5, caidi=60, maifi=1, asai=1 - (4 * 120 + 120) / (4 * 366 * 1440))
+    # With the island load_crit has a takeover in 2023 and an hour out from 1:00 of January 1, 2024.
+    assert near(first['upgraded'], saidi=135, saifi=0.75, caidi=180, maifi=0.25, asai=1 - 180 / (4 * 365 * 1440))
+    assert near(second['upgraded'], saidi=45, saifi=0.75, caidi=60, maifi=1, asai=1 - (3 * 120 + 60 + 120) / (4 * 366 * 1440))
+    # The months are the ones an outage starts in, and each has the outage timeline's total. The hour the island leaves load_crit out
+    # in January counts in December with its outage, so January has no row, and the momentary interruptions, the takeover and all of
+    # March, count nothing.
+    assert [r['month'] for r in tables['months']] == ['2023-12', '2024-03', '2024-05']
+    assert [round(r['existing'], 4) for r in tables['months']] == [720, 0, 120] and [round(r['upgraded'], 4) for r in tables['months']] == [600, 0, 120]
+    # The outage timeline has an outage's time in the month the outage starts, the last hour of outage 1 with the rest in December,
+    # and leaves momentary interruptions out, the takeover and all of outage 2.
+    timeline = model.statistics(evaluator.outages, evaluator.existingResult(), result)
+    assert all({r['month']: r[circuit] for r in tables['months']} == _timelineTotals(timeline, circuit) for circuit in ('existing', 'upgraded'))
+    assert timeline['months'][0] == '2023-12' and timeline['months'][-1] == '2024-05' and [timeline[circuit]['timeline']['equipment'][k] for circuit in ('existing', 'upgraded') for k in (0, 1, -1)] == [720, None, 120, 600, None, 120]
+    # Each outage's loads, their count, their minutes and the ones the island carries.
+    one, two, three = tables['outages']
+    assert one['components'] == ['l_main'] and (one['start'], one['end']) == ('2023-12-31 23:00:00', '2024-01-01 02:00:00')
+    assert one['existing'] == {'loads': ['load_crit', 'load_deep', 'load_out', 'load_soft'], 'load_count': 4, 'customer_minutes': 720, 'average_minutes': 180, 'carried_loads': []}
+    assert near(one['upgraded'], load_count=4, customer_minutes=600 + 1 / 6, average_minutes=(600 + 1 / 6) / 4) and one['upgraded']['carried_loads'] == ['load_crit']
+    assert two['existing'] == two['upgraded'] and three['existing'] == three['upgraded'] and three['existing']['loads'] == ['load_deep', 'load_soft']
+    # The four categories, the critical load in the island alone changed by it.
+    caidi = {r['category']: (r['loads'], r['existing']['caidi'], r['upgraded']['caidi'], r['upgraded']['sustained_interruptions']) for r in tables['categories']}
+    assert caidi == {'critical_in_island': (1, 180, 60, 1), 'critical_outside_islands': (1, 180, 180, 1), 'noncritical_in_island': (2, 120, 120, 4), 'noncritical_outside_islands': (0, 0, 0, 0)}, caidi
+    # The file of every stretch, and the other files' columns.
+    table = files[model.RECORD_INTERRUPTIONS_FILE]
+    crit = table[(table['circuit'] == 'Upgraded circuit') & (table['load_name'] == 'load_crit') & (table['outage_id'] == '1')]
+    assert [(str(r.start), str(r.end), r.kind, r.times_in_record) for r in crit.itertuples()] == [('2023-12-31 23:00:00', '2023-12-31 23:00:10', 'takeover', 1), ('2023-12-31 23:00:10', '2024-01-01 01:00:00', 'fed', 1),
+        ('2024-01-01 01:00:00', '2024-01-01 02:00:00', 'ran_out', 1)]
+    assert {name: list(frame.columns) for name, frame in files.items()} == {
+        model.RECORD_INTERRUPTIONS_FILE: ['outage_id', 'start', 'end', 'duration_seconds', 'circuit', 'load_name', 'kind', 'times_in_record'],
+        model.RECORD_YEARS_FILE: ['circuit', 'year', 'outages', 'saidi', 'saifi', 'caidi', 'asai', 'maifi', 'unserved_kwh'], model.RECORD_MONTHS_FILE: ['circuit', 'month', 'customer_outage_seconds'],
+        model.RECORD_LOADS_FILE: ['outage_id', 'start', 'end', 'circuit', 'loads', 'load_count', 'customer_outage_seconds', 'average_seconds', 'carried_loads'],
+        model.RECORD_CATEGORIES_FILE: ['circuit', 'category', 'loads', 'caidi', 'sustained_interruptions']}
+    # The files' times are in seconds, the takeover's 10 exactly, and the page's in minutes. CAIDI stays in minutes.
+    assert crit['duration_seconds'].tolist() == [10, 7190, 3600]
+    assert files[model.RECORD_MONTHS_FILE]['customer_outage_seconds'].tolist() == [round(r[circuit] * 60, 3) for circuit in ('existing', 'upgraded') for r in tables['months']]
+    byOutage = files[model.RECORD_LOADS_FILE].set_index(['circuit', 'outage_id'])
+    assert tuple(byOutage.loc[('Existing circuit', '1'), ['customer_outage_seconds', 'average_seconds']]) == (43200, 10800) and byOutage.at[('Upgraded circuit', '1'), 'customer_outage_seconds'] == 36010
+    assert files[model.RECORD_CATEGORIES_FILE]['caidi'].tolist()[:2] == [180, 180]
+    # The energy not served of a year is each load's average kW times its hours out, momentary interruptions included.
+    kw = {load: feeder.loads[load]['avg_kw'] for load in feeder.loads}
+    assert near(first['existing'], unserved_kwh=3 * sum(kw.values())) and near(first['upgraded'], unserved_kwh=3 * (sum(kw.values()) - kw['load_crit']) + kw['load_crit'] / 360)
+    # The six metrics by group of loads. In 2023 load_crit has its takeover alone, and its two groups' neighbors are out 180 minutes.
+    arguments = (feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), result, 200 / 60, {'load_crit', 'load_out'}, islands)
+    groups = {row['group']: row for row in model.reliabilityGroups(*arguments, tables)}
+    assert {name: row['loads'] for name, row in groups.items()} == {'all': 4, 'critical_in_island': 1, 'critical_outside_islands': 1, 'noncritical_in_island': 2, 'noncritical_outside_islands': 0}
+    crit = groups['critical_in_island']
+    assert near(crit['years'][0]['upgraded'], saidi=0, saifi=0, caidi=0, maifi=1, asai=1, unserved_kwh=kw['load_crit'] / 360) and near(crit['years'][1]['upgraded'], saidi=60, saifi=1, caidi=60, maifi=1)
+    assert near(groups['noncritical_in_island']['average']['existing'], saidi=(180 + 60) / 2, saifi=1, caidi=120, maifi=0.5) and groups['noncritical_outside_islands']['average'] == {'existing': None, 'upgraded': None}
+    assert groups['all']['years'] == tables['years'] and all(groups['all']['average'][circuit] == {key: r.totals[key] for key in model.RELIABILITY_KEYS} for circuit, r in (('existing', evaluator.existingResult()), ('upgraded', result)))
+    _groupsAddUp(list(groups.values()), tables['categories'], 2)
+    # The file has a row for each circuit, group and year, the average year first, and the group without a load is blank.
+    rows = pd.DataFrame(model.loadGroupRows(list(groups.values()), {'existing': 'Existing circuit', 'upgraded': 'Upgraded circuit'}))
+    assert list(rows.columns) == ['circuit', 'load_group', 'loads', 'year', *model.RELIABILITY_KEYS] and len(rows) == 2 * 5 * 3 and rows['year'].tolist()[:3] == ['all', 2023, 2024]
+    assert rows.loc[rows['loads'] == 0, list(model.RELIABILITY_KEYS)].isna().all(axis=None) and rows.loc[rows['loads'] > 0].notna().all(axis=None)
+    # The Outage log's names. The island runs out in outage 1, so load_crit is out in it, and with four hours of cover it is carried.
+    assert model.outageLoads(feeder, result, '1') == (['load_crit', 'load_deep', 'load_out', 'load_soft'], []) and model.outageLoads(feeder, result, '3') == (['load_deep', 'load_soft'], [])
+    longer = _islandEvaluator([('1', 'line.l_main', '2023-12-31 23:00', 180)], workDir, text=ISLANDS_HEADER + 'MG,sw_mg,load_crit\nMG,sw_mg,load_soft\nMG,sw_mg,load_deep\n',
+        hours=_islandHours(['MG'], 4), critical='load_crit load_out', shedding=True)
+    assert model.outageLoads(longer[0].feeder, longer[1], '1') == (['load_deep', 'load_out', 'load_soft'], ['load_crit']) and model.outageLoads(longer[0].feeder, longer[0].existingResult(), '1')[1] == []
+    # The islands' loads, a year of the two.
+    rows = {r['load_name']: r for r in model.islandLoadRows(feeder, islands, {'load_crit', 'load_out'}, evaluator.existingResult(), result)}
+    assert list(rows) == ['load_crit', 'load_soft', 'load_deep'] and (rows['load_crit']['critical'], rows['load_crit']['carried'], rows['load_soft']['carried']) == ('yes', 'yes', 'no')
+    assert abs(rows['load_crit']['hours_carried_per_year'] - 0.5 * (2 - 1 / 360)) < 1e-4 and abs(rows['load_crit']['hours_without_power_per_year_upgraded'] - 0.5 * (1 + 1 / 360 + 1 / 18)) < 1e-4
+    # Their file has the same rows in seconds.
+    inSeconds = model.islandLoadRows(feeder, islands, {'load_crit', 'load_out'}, evaluator.existingResult(), result, inSeconds=True)
+    assert [tuple(r) for r in inSeconds] == [model.ISLAND_LOADS_COLUMNS] * 3 and (inSeconds[0]['seconds_carried_per_year'], inSeconds[0]['seconds_without_power_per_year_upgraded']) == (3595, 1905)
+    # With nothing proposed the upgraded circuit has no numbers, and without critical loads and islands there are no categories.
+    tables, files = model.recordResults(feeder, evaluator.customers, evaluator.outages, source, evaluator.existingResult(), None, 200 / 60)
+    assert all(r['upgraded'] is None for key in ('years', 'months', 'outages') for r in tables[key]) and tables['categories'] is None and model.RECORD_CATEGORIES_FILE not in files
+    assert set(files[model.RECORD_LOADS_FILE]['circuit']) == {'Existing circuit'}
+
+
+def _testExplanations(feeder, tied, customers, costs, workDir):
+    ''' The outage time explanations (Explainer), every sentence of each on small cases, each reason of the closed list for an
+	island, a generator and a tie that does nothing among them. '''
+    def explained(evaluator, portfolio, options, reasons=None):
+        ''' {outage id: its explanation} on the existing circuit and with the portfolio. '''
+        existing, result = evaluator.existingResult(), evaluator.evaluate(portfolio, details=True)
+        before = {key: value for key, value in result.totals.items()}
+        saved = pd.DataFrame(0.0, index=[e.id for e in evaluator.outages], columns=range(len(options)))
+        texts = [model.Explainer(evaluator, existing, existing).texts(), model.Explainer(evaluator, result, existing, options, reasons or [{} for _ in options], saved).texts()]
+        # The explanations record why, and change no number, on a simulation of their own whose ways are the Result's.
+        assert result.totals == before and all(group.ways is None for r in (existing, result) for group in r.groups or ())
+        for r in (existing, result):
+            for group, ways in evaluator.explained(r):
+                for outageId in group:
+                    assert abs(sum(way['probability'] for way in ways if any(e.id == outageId for e in way['outages'])) - r.outageRows.at[outageId, 'weight']) < 1e-9
+                assert all(set(way['statuses'][e.id].story['back']) == set(way['statuses'][e.id].minutes) for way in ways for e in way['outages'])
+        return texts
+    # The islands of the small circuit, whose engine reaches the loads below the failed component alone.
+    def islands(outages, **kwargs):
+        evaluator, result, sets = _islandEvaluator(outages, workDir, **kwargs)
+        return explained(evaluator, model.UpgradeSet('Upgraded circuit', [m for option in sets for m in option.upgrades]), sets)
+    main, day = 'line.l_main', '2023-03-05 10:30'
+    below = 'Only the loads below l_main lose power, since Outage Extent is on downstream only. '
+    lose, outside = 'All 4 loads lose power. ', '1 load (load_out) is out until the repair. '
+    alone, carried = islands([('1', main, day, 120)])
+    assert alone == {'1': below + 'All 4 loads are out until the repair.'}, alone
+    whole = 'Island MG carries its 2 loads for the whole outage after a 10-second takeover. Island Deep carries its load for the whole outage after a 10-second takeover.'
+    assert carried == {'1': below + lose + outside + whole}, carried
+    # The failed component is inside the island, whose inner island still carries its own load.
+    assert islands([('1', 'line.l_in', day, 60)])[1]['1'].endswith('2 loads lose power. 1 load (load_soft) is out until the repair. Island MG gives no cover, because l_in is inside it. '
+        'Island Deep carries its load for the whole outage after a 10-second takeover.')
+    assert 'Island MG carries 1 of its 2 loads for the whole outage after a 10-second takeover. Island MG gives load load_soft no cover, because the load itself failed.' in islands(
+        [('1', ['load_soft', main], day, 60)])[1]['1']
+    # The outage is not longer than the Momentary Threshold.
+    assert islands([('1', main, day, 200 / 60)])[1]['1'] == below + ('All 4 loads lose power for 3 min. Island MG does not act, because the outage is not longer than the Momentary Threshold of 200 s. '
+        'Island Deep does not act, because the outage is not longer than the Momentary Threshold of 200 s.')
+    # Its hours run out, after two hours or at once.
+    assert 'Island MG carries its 2 loads for 120 min after a 10-second takeover and then runs out, so they are out until the repair.' in islands([('1', main, day, 300)])[1]['1']
+    assert 'Island Deep gives its load no cover, because it runs out within its 10-second takeover, so it is out until the repair.' in islands([('1', main, day, 120)], hours=_islandHours(['MG', 'Deep'], 0))[1]['1']
+    # The load is shed.
+    shed = islands([('1', main, day, 120)], critical='load_crit', shedding=True)[1]['1']
+    assert shed == below + lose + ('3 loads are out until the repair. Island MG carries its load for the whole outage after a 10-second takeover. Island MG sheds 1 load (load_soft), which is not '
+        'critical, so it stays out. Island Deep sheds 1 load (load_deep), which is not critical, so it stays out.'), shed
+    # Its hours are shared with an outage that touches this one, and a load two overlapping outages put out counts once.
+    nine = _islandHours(['MG', 'Deep'], changes={('MG', '2023-03-05 12:00'): 9, ('MG', '2023-03-05 13:00'): 9})
+    shared = islands([('1', main, day, 100), ('2', main, '2023-03-05 12:10', 150)], hours=nine)[1]
+    assert whole in shared['1'] and ('Island MG carries its 2 loads for 20 min after a 10-second takeover and then runs out, so they are out until the repair. Island MG shares its hours with outage 1, '
+        'which started first, so this outage has only what was left of them.') in shared['2'], shared
+    overlap = islands([('1', main, day, 300), ('2', 'line.sw_mg', '2023-03-05 13:50', 300)], hours=nine)[0]
+    assert overlap['1'].endswith('All 4 loads are out until the repair. 3 loads stay out longer because of outage 2, which overlaps this one.')
+    assert overlap['2'].endswith('Outage 1, which overlaps this one, put all 3 loads out first, so their time without power counts there.'), overlap
+    bridged = islands([('1', main, day, 100), ('2', 'line.l_in', '2023-03-05 12:00', 60), ('3', main, '2023-03-05 12:20', 200)], hours=nine)[1]
+    assert 'Island MG carries 1 of its 2 loads after a 10-second takeover, but not during outage 2, because l_in, which fails in it, is inside it.' in bridged['1'], bridged['1']
+    # An outage without a date tries the hours it can start in.
+    hours = 'MG,Deep\n' + ''.join('1,1\n' if k // 365 % 2 else '10,1\n' for k in range(8760))
+    undated = islands([('1', main, None, 120)], hours=hours)[1]['1']
+    assert 'Island MG carries its 2 loads after a 10-second takeover, for the whole outage in 50% of the hours the outage can start in and for 60 min in the others. Once it runs out, they are out until the repair.' in undated
+    # iowa240 with the tests' protection.
+    def told(engine, outages, *upgrades, reasons=None):
+        portfolio = _portfolio('Upgraded circuit', *upgrades)
+        texts = explained(model.Evaluator(feeder, customers, model.OutageSet(outages), engine, costs, settings={'momentaryMinutes': 5.0}), portfolio, [portfolio] if upgrades else [], reasons)
+        return texts[1] if upgrades else texts[0]
+    outage = lambda i, failed, minutes, source='test', cause='wind_ice_heat', **kwargs: model.Outage(i, failed, minutes, cause, 1.0, source, **kwargs)
+    zones, first = model.ZoneExtent(feeder, 60.0), outage('2', 'line.l_2003_2004', 300)
+    clears = 'The breaker at cb_201 clears the fault, since it is the nearest protective device above l_2003_2004. '
+    assert told(zones, [first, outage('s', 'transformer.sub_xfmr', 300), outage('m', 'transformer.sub_xfmr', 1), outage('l', 'load_1003', 90), outage('w', 'transformer.t_3052', 300)]) == {
+        '2': clears + '44 loads are out until the repair.',
+        's': 'The source clears the fault, since no protective device lies between sub_xfmr and the source. All 194 loads are out until the repair.',
+        'm': 'The source clears the temporary fault, since no breaker or recloser lies between sub_xfmr and the source. All 194 loads lose power for 60 s.',
+        'l': 'Load load_1003 failed and is out until the repair.', 'w': 'The fuse of service transformer t_3052 clears the fault, since it protects the failed component itself. 1 load (load_3052) is out until the repair.'}
+    # A tie restores a section, by crew and by remote control.
+    tie = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, feeder, 'a tie', buses=('bus2026', 'bus3001'), lengthFt=1000)
+    remote = (model.TieRemoteControl('t', 'automation', None, 1, 0, 15, 0, feeder, 'remote control', tieKey=tie.key(), buses=tie.vertices, minutes=2.0),
+        model.Automation('t', 'automation', 'line.cb_202', 1, 0, 15, 0, feeder, 'remote control', minutes=2.0))
+    seven = '44 loads lose power. 7 loads are out until the repair. '
+    assert told(zones, [first], tie) == {'2': clears + seven + '37 loads come back after 120 min through the tie bus2026 to bus3001, once a crew opens the switch at cb_202 and closes the tie.'}
+    assert told(zones, [first], tie, *remote) == {'2': clears + seven + '37 loads come back after 4 min through the tie bus2026 to bus3001, once the switch at cb_202 opens and the tie closes, both by remote control.'}
+    # The section draws more than the tie's spare capacity, the power flow passes a limit, and no switch isolates the tie's end.
+    refused = clears + '44 loads are out until the repair. The tie bus2026 to bus3001 cannot pick up the 37 loads below cb_202, because '
+    assert told(model.ZoneExtent(feeder, 60.0, tieSpareKw=10), [first], tie)['2'] == refused + 'they draw 279 kW at peak, and 2 times that when they come back after a long outage, more than its 10 kW of spare capacity.'
+    check = refused + 'the power-flow check fails. With the loads drawing 2 times their usual power after a long outage, '
+    assert told(model.PowerFlowExtent(feeder, workDir, 60.0, maxLoadingPct=1.0), [first], tie)['2'] == check + 'transformer t_2040 would carry 38% of its emergency rating, over the Maximum Loading of 1%.'
+    longTie = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, feeder, 'a tie 100 miles long', buses=('bus2026', 'bus3001'), lengthFt=528000)
+    low = told(model.PowerFlowExtent(feeder, workDir, 60.0, minRestoredPu=0.99), [first], longTie)['2']
+    assert low.startswith(check + 'bus ') and low.endswith(' pu, under the Minimum Restored Voltage of 0.99 pu.'), low
+    limits = model.Explainer(model.Evaluator(feeder, customers, model.OutageSet([first]), zones, costs), model.Result(_portfolio('none')), None)
+    assert (limits.limitWords('settle'), limits.limitWords('dead', 'bus1')) == ('the voltages do not settle', 'bus bus1 would get no power')
+    assert told(zones, [outage('3', 'line.cb_203', 300)], tie)['3'].endswith('17 loads come back after 60 min, once a crew opens the switch at cb_203. The tie bus2026 to bus3001 restores nothing, because no '
+        'switch isolates bus2026 from the fault.')
+    # The switching takes as long as the repair or longer, on the new tie and on one of the circuit's own, whose existing circuit says so too.
+    late = '{} cannot bring the 37 loads below cb_202 back sooner, because switching to it would take 120 min and the repair is done by then.'
+    assert all(told(zones, [outage('3', 'line.l_2003_2004', minutes)], tie)['3'] == clears + '44 loads are out until the repair. ' + late.format('The tie bus2026 to bus3001') for minutes in (90, 120))
+    ownTie = model.Evaluator(tied, model.Customers(tied, None), model.OutageSet([outage('3', 'line.l_2003_2004', 90)]), model.ZoneExtent(tied, 60.0), costs, settings={'momentaryMinutes': 5.0})
+    assert model.Explainer(ownTie, ownTie.existingResult(), ownTie.existingResult()).texts()['3'].endswith('. ' + late.format('The tie tie_2026_3001'))
+    # The outage takes out the tie's other end too, which its end beside the other fault does not repeat.
+    both = told(zones, [outage('4', ['line.l_2003_2004', 'line.l_3030_3035'], 300)], tie)['4']
+    assert both.endswith('until the repair. The tie bus2026 to bus3001 cannot pick up the 37 loads below cb_202, because the outage takes out its other end, bus3001, too.') and both.count('The tie') == 1, both
+    # The section would trip a recloser of the circuit's own beyond the tie, by its phase pickup when it comes back cold and by its
+    # ground pickup when it comes back in 4 minutes.
+    own = model.Feeder(feeder.tree + [{'!CMD': 'new', 'object': 'recloser.r101', 'monitoredobj': 'line.cb_101', 'monitoredterm': '1', 'phasetrip': '40', 'groundtrip': '5', 'groundfast': 'a', 'grounddelayed': 'd'}])
+    engine = model.PowerFlowExtent(own, workDir, 60.0)
+    engine.checkCircuit()
+    own.protection = model.ProtectionRules(own, engine.faultStudy(0.025))
+    toFeeder1 = model.TieSwitch('t', 'tie', None, 1, 0, 30, 0, own, 'a tie', buses=('bus2026', 'bus1001'), lengthFt=1596.0)
+    quick = [model.TieRemoteControl('t', 'automation', None, 1, 0, 15, 0, own, 'remote control', tieKey=toFeeder1.key(), buses=toFeeder1.vertices, minutes=2.0),
+        model.Automation('t', 'automation', 'line.cb_202', 1, 0, 15, 0, own, 'remote control', minutes=2.0)]
+    evaluator = model.Evaluator(own, model.Customers(own, None), model.OutageSet([outage('5', 'line.l_2011_2012', 240)]), engine, costs, settings={'momentaryMinutes': 5.0})
+    manual, fast = (explained(evaluator, _portfolio('Upgraded circuit', toFeeder1, *parts), [])[1]['5'] for parts in ([], quick))
+    trips = 'The tie bus2026 to bus1001 cannot pick up the 37 loads below cb_202, because they would trip the recloser at cb_101. '
+    assert manual.endswith(trips + 'With the loads drawing 2 times their usual power after a long outage, it would carry 34.2 A at the peak 5 years out, over the limit of 80% of its 40 A phase pickup.'), manual
+    assert fast.endswith(trips + 'It would see 3.2 A of leftover current at the peak 5 years out, over the limit of 50% of its 5 A ground pickup.'), fast
+    assert set(model.TIE_REFUSALS) == {'spare', 'powerFlow', 'noSwitch', 'farOut', 'trips', 'slow'}
+    # Temporary faults and the devices that trip before the one that clears the fault.
+    recloser = model.ProtectiveDevice('r', 'recloser', 'line.l_3053_3055', 1, 0, 30, 0, feeder, 'a recloser on cable')
+    sectionalizer = lambda element: model.ProtectiveDevice('s', 'sectionalizer', element, 1, 0, 30, 0, feeder, 'a sectionalizer')
+    assert told(zones, [outage('a', 'line.l_3056_3057', 2)])['a'] == ('The breaker at cb_301 clears the temporary fault by opening and closing again, since it is the nearest breaker or recloser above '
+        'l_3056_3057. 135 loads lose power for 2 min.')
+    assert told(zones, [outage('a', 'line.l_3056_3057', 2)], recloser)['a'] == ('The new recloser at l_3053_3055 clears the temporary fault and stays open, since it is the nearest breaker or recloser above '
+        'l_3056_3057 and does not reclose with at least 80% of its zone on cable. 12 loads are out for 60 min, until a crew closes the recloser again.')
+    assert told(zones, [outage('q', 'line.l_3082_3107', 240)], sectionalizer('line.l_3080_3082'))['q'].endswith('71 loads are out until the repair. Before the sectionalizer opens, the breaker at cb_301 opens '
+        'and closes again, so 64 other loads lose power for 2 s.')
+    assert told(zones, [outage('u', 'line.l_3063_3064', 240)], recloser, sectionalizer('line.l_3055_3062'))['u'].endswith('6 loads are out until the repair. Before the sectionalizer opens, the new recloser at '
+        'l_3053_3055 opens and stays open, since it does not reclose with at least 80% of its zone on cable, so 6 other loads are out for 60 min, until a crew closes it again.')
+    fuse = model.ProtectiveDevice('f', 'fuse', 'line.l_3015_3018', 1, 0, 30, 0, feeder, 'a fuse', costRow='fuse')
+    assert told(model.ZoneExtent(feeder, 60.0, fuseBlowing=True), [outage('b', 'line.l_3019_3020', 1, model.RateModel.name)], fuse)['b'] == ('The new fuse at l_3015_3018 blows on the temporary fault, since it is '
+        'the nearest protective device above l_3019_3020. 4 loads are out for 60 min, until a crew replaces the fuse.')
+    # What the other upgrades do, in the words of the Annual cost reduction by upgrade table, and an outage that can go two ways.
+    harden = model.LineWork('h', 'harden', ['line.l_3030_3035'], 1, 0, 30, 0, feeder, 'hardening', costRow='harden')
+    ways = told(zones, [outage('m', ['line.l_2003_2004', 'line.l_3030_3035'], 300), outage('n', 'line.l_3030_3035', 300)], harden, reasons=[{'m': {'lessOften'}, 'n': {'lessOften'}}])
+    feeder3 = 'The breaker at cb_301 clears the fault, since it is the nearest protective device above l_3030_3035. '
+    assert ways['m'] == ('This outage can go 2 ways. In 80% of the cases: ' + clears + feeder3 + '179 loads are out until the repair. In 20% of the cases: The upgrades keep l_3030_3035 from failing. ' + clears
+        + '44 loads are out until the repair. Hardening on l_3030_3035 helps by interrupting some loads less often.'), ways['m']
+    assert ways['n'] == feeder3 + '135 loads are out until the repair. Hardening on l_3030_3035 helps by making the outage happen less often. On the upgraded circuit outage n happens 80% as often as before.'
+    buried = model.LineWork('u', 'underground', ['line.l_3030_3035'], 1, 0, 30, 0, feeder, 'undergrounding', costRow='underground_3_phase')
+    cable = outage('c', 'line.l_3030_3035', 300, model.RateModel.name, requires='underground')
+    assert told(zones, [cable])['c'] == 'This failure needs cable at l_3030_3035, which is overhead on the existing circuit, so the outage does not happen.'
+    under = told(zones, [outage('o', 'line.l_3030_3035', 300), cable], buried, reasons=[{'o': {'prevent'}}])
+    assert under['o'] == 'Three-phase undergrounding on l_3030_3035 helps by preventing the outage. On the upgraded circuit outage o no longer happens.'
+    assert under['c'].startswith('This is a failure of the new cable at l_3030_3035, so it does not happen on the existing circuit. ' + feeder3), under
+    # Generators, whose like sentences are one.
+    generators = [model.BackupDER(f'g{load}', 'generator', load, 1, 0, 20, 0, feeder, kw=500, fuelGal=fuel) for load, fuel in (('load_2005', 500), ('load_2008', 500), ('load_2009', 1))]
+    backed = told(zones, [outage('2', 'line.l_2003_2004', 900, start=pd.Timestamp(day)), outage('4', 'line.l_2003_2004', 1, start=pd.Timestamp('2023-05-05'))], *generators)
+    assert backed['2'].endswith('41 loads are out until the repair. Each of the generators at load_2005 and load_2008 carries its load for the whole outage after a 10-second takeover. The generator at load_2009 '
+        'carries its load for 15 min after a 10-second takeover and then runs out, so it is out until the repair.'), backed['2']
+    assert backed['4'].endswith('Each of the generators at load_2005, load_2008 and load_2009 does not act, because the outage is not longer than the Momentary Threshold of 5 min.'), backed['4']
+
+
+def _timesInSeconds(loc, data):
+    ''' The times of a run's results files against its page's data, seconds in the files and minutes or hours in the data, and
+	the order of the files' outage columns. '''
+    def near(seconds, value, scale, decimals):
+        return abs(seconds - value * scale) <= scale * 0.5 * 10 ** -decimals + 1e-3
+    table = pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv'), dtype={'outage_id': str, 'start': str, 'end': str}, keep_default_na=False)
+    assert tuple(table.columns[:7]) == model.OUTAGE_FILE_COLUMNS and list(table.columns[7:12]) == ['source', 'category', 'outages_per_year', 'condition', 'circuit']
+    rows = [(outage, name, results) for outage in data['outages'] for name, results in outage['results'].items()]
+    assert len(rows) == len(table)
+    for row, (outage, name, results) in zip(table.to_dict('records'), rows):
+        assert [row[key] for key in ('outage_id', 'cause', 'start', 'end', 'element', 'component_type', 'circuit')] == [*(outage[key] for key in ('outage_id', 'cause', 'start', 'end', 'element', 'component_type')), name]
+        assert near(row['duration_seconds'], outage['minutes'], 60, 2) and near(row['customer_outage_seconds'], results['customer_minutes'], 60, 4)
+        assert near(row['customer_seconds_of_loads_with_generators'], results['customer_hours_of_loads_with_generators'], 3600, 4)
+        ofLoads = json.loads(row['seconds_of_loads_with_generators'])
+        assert list(ofLoads) == list(results['minutes_of_loads_with_generators']) and all(near(ofLoads[load], minutes, 60, 2) for load, minutes in results['minutes_of_loads_with_generators'].items())
+        if outage['start']:
+            assert row['duration_seconds'] == round((pd.Timestamp(row['end']) - pd.Timestamp(row['start'])).total_seconds(), 3)
+    summary = pd.read_csv(Path(loc, 'existing_vs_upgraded_summary.csv')).to_dict('records')
+    for row, results in zip(summary, data['summary']):
+        assert near(row['customer_outage_seconds'], results['customer_minutes'], 60, 1) and row['saidi'] == results['saidi'] and row['caidi'] == results['caidi']
+        assert all(near(row[f'customer_seconds_{name}'], results[f'customer_hours_{name}'], 3600, 2) for name in ('of_loads_with_generators', 'of_loads_with_generators_avoided'))
+    interruptions = pd.read_csv(Path(loc, 'existing_interruptions.csv'))
+    assert list(interruptions.columns) == ['outage_id', 'duration_seconds', 'load', 'customers', 'outages_per_year']
+    assert abs((interruptions['duration_seconds'] * interruptions['customers'] * interruptions['outages_per_year']).sum() - (summary[0]['customer_outage_seconds'] + 60 * sum(
+        r['duration_seconds'] / 60 * r['customers'] * r['outages_per_year'] for r in interruptions.to_dict('records') if r['duration_seconds'] <= 60 * data['settings']['momentaryMinutes'] + 1e-3))) < 1
+    # No results file but the maps' names a column by minutes or hours.
+    for path in Path(loc).glob('*.csv'):
+        if not path.name.startswith(('input_', 'map_')) and path.stat().st_size > 1:
+            assert not [column for column in pd.read_csv(path, nrows=0).columns if 'minutes' in column or 'hours' in column], path.name
+
+
+def _groupsAddUp(groups, categories, years):
+    ''' The groups of reliabilityGroups add up to all customers, their first row, in the average year and in each year, the
+	average year is the mean of the calendar years, and each group's CAIDI is its category's in recordResults. '''
+    close = lambda a, b: math.isclose(a, b, rel_tol=1e-8, abs_tol=1e-6)
+    every, parts = groups[0], [g for g in groups[1:] if g['loads']]
+    for circuit in ('existing', 'upgraded'):
+        for pick in [lambda g: g['average'][circuit]] + [lambda g, k=k: g['years'][k][circuit] for k in range(len(every['years']))]:
+            for key in ('saidi', 'saifi', 'maifi'):
+                assert close(sum(g['loads'] * pick(g)[key] for g in parts), every['loads'] * pick(every)[key]), (circuit, key)
+            assert close(sum(pick(g)['unserved_kwh'] for g in parts), pick(every)['unserved_kwh'])
+        for key in ('saidi', 'saifi', 'maifi', 'unserved_kwh') if every['years'] else ():
+            assert all(close(sum(y[circuit][key] for y in g['years']) / years, g['average'][circuit][key]) for g in [every] + parts), (circuit, key)
+        for g in parts if categories else ():
+            assert close(g['average'][circuit]['caidi'], next(c for c in categories if c['category'] == g['group'])[circuit]['caidi'])
+
+
+def _exampleIslands(feeder):
+    ''' Two islands of iowa240 as the texts of their three files, behind the switches cb_203 (27 loads) and cb_302 (74 loads),
+	every third load critical, 6 hours of cover at cb_203 and 3 at cb_302. '''
+    behind = {name: feeder.loadsBelowElement(f'line.{switch}') for name, switch in (('south', 'cb_203'), ('north', 'cb_302'))}
+    rows = ''.join(f'{name},{switch},{load}\n' for name, switch in (('south', 'cb_203'), ('north', 'cb_302')) for load in behind[name])
+    hours = 'south,north\n' + '6,3\n' * 8760
+    critical = [load for loads in behind.values() for load in sorted(loads)[::3]]
+    return {model.DEFAULT_ISLANDS: ISLANDS_HEADER + rows, model.DEFAULT_ISLAND_HOURS: hours, model.DEFAULT_CRITICAL_LOADS: 'load_name\n' + ''.join(load + '\n' for load in critical)}, critical
+
+
+def _testIslandRuns():
+    ''' The sixth set of full model runs, iowa240 with two islands and the 13-outage record. With Default Model Upgrades Off, no
+	custom user upgrade and a blank Budget the islands alone are scored, and with a Budget and the search On they stay in below
+	the search's picks at no cost. '''
+    files, critical = _exampleIslands(feeder())
+    loc = _prepared(' with islands', {**_record(model.TEST_OUTAGES), **files})
+    settings = {'defaultModelUpgrades': 'off', 'islandLoadShedding': 'on', 'momentaryMinutes': str(200 / 60)}
+    data = _run(loc, settings, cleared=('customers', 'customUserUpgrades'))
+    assert data['upgradedName'] == 'Upgraded circuit' and data['upgradedSet']['count'] == 2 and data['greedySteps'] == [] and data['settings']['islands'] == 2 and data['settings']['criticalLoads'] == len(critical)
+    assert [(u['option'], u['upgrade'], u['elements'], u['upfront_cost'], u['annual_cost'], u['life_years']) for u in data['upgrades']] == [('island south', 'island', 'cb_203', 0, 0, None), ('island north', 'island', 'cb_302', 0, 0, None)]
+    assert data['summary'][1]['upfront_cost'] == data['summary'][1]['annual_cost'] == 0 and data['upfrontBreakdown'] == [] and data['generatorLoads']['rows'] == []
+    assert sorted(p['parts'][0]['upgrade'] for p in data['equipmentTables']['upgraded']) == ['Island (island north)', 'Island (island south)'] and set(pd.read_csv(Path(loc, model.EQUIPMENT_NEW_FILE))['label']) == {'Island'}
+    # Outages 8 and 9 fail spans inside the south island, so no load of it is carried in them, and outage 13 above it is.
+    carried = {o['outage_id']: o['upgraded']['carried_loads'] for o in data['recordResults']['outages']}
+    south = {load for load in feeder().loadsBelowElement('line.cb_203') if load in critical}
+    assert carried['8'] == carried['9'] == [] and set(carried['13']) == south and all(set(loads) <= set(critical) for loads in carried.values())
+    # The average year of reliabilityMetrics is the mean of the record's calendar years on both circuits.
+    for circuit in ('existing', 'upgraded'):
+        for key in ('saidi', 'saifi', 'maifi'):
+            assert abs(sum(year[circuit][key] for year in data['recordResults']['years']) / 3 - data['reliabilityMetrics'][circuit][key]) < 1e-6
+    assert data['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['existing']['saidi'] and data['reliabilityMetrics']['upgraded']['maifi'] > data['reliabilityMetrics']['existing']['maifi']
+    # The islands' loads, the run's logs and the map's words.
+    assert len(data['islandLoads']) == 101 and {r['load_name'] for r in data['islandLoads'] if r['carried'] == 'yes'} == set(critical) and len(pd.read_csv(Path(loc, model.ISLAND_LOADS_FILE))) == 101
+    methods, restoration = _methods(loc), Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
+    assert 'the circuit upgrades are the islands alone.' in ' '.join(methods)
+    # The workflow log's lines on the islands stand together, the list of them first and then one for each rule.
+    abouts = ['Islands', *('Islands, ' + about for about in ('load shedding', 'loads outside them', 'when they act', 'takeover and hours', 'no failures of their own', 'failures inside them',
+        'outages that share hours', 'a failure inside during cover', 'protection and switching'))]
+    lines = [k for k, line in enumerate(methods) if line.startswith('Islands')]
+    assert [methods[k].split(': ')[0] for k in lines] == abouts and lines == list(range(lines[0], lines[0] + 10)), [methods[k] for k in lines]
+    assert methods[lines[0]].startswith('Islands: 2 from input_islands.csv, installed before every other upgrade at no cost, since this model neither designs nor prices them. Island south behind cb_203, which carries ')
+    # No line on a rule is long, so that a reader finds it.
+    assert all(len(methods[k]) < 360 for k in lines[1:]) and 'Islands, loads outside them: a load outside every island gets nothing from one, so it is out exactly as on the circuit without the islands.' in methods
+    # With the islands alone every load they do not carry, outside them or shed, has the same interruptions on both circuits.
+    stretches = pd.read_csv(Path(loc, model.RECORD_INTERRUPTIONS_FILE), dtype={'outage_id': str})
+    kept = stretches[~stretches['load_name'].isin(critical)]
+    before, after = (kept[kept['circuit'] == name].drop(columns='circuit').reset_index(drop=True) for name in data['portfolioNames'])
+    inside = {row['load_name'] for row in data['islandLoads']}
+    assert before.equals(after) and len(set(before['load_name']) - inside) == 194 - 101 and set(before['load_name']) & inside
+    assert 'by island, until repair' in restoration and 'by generator' not in restoration and not any('custom user upgrade' in w for w in _logged(loc)['warning'])
+    page = __neoMetaModel__.renderTemplate(loc)
+    assert 'Island Survival Hours File' in page and 'No up-front costs' in page
+    # Without shedding every load of an island is carried in an outage above it.
+    every = _run(loc, {**settings, 'islandLoadShedding': 'off'}, cleared=('customUserUpgrades',))
+    assert set({o['outage_id']: o['upgraded']['carried_loads'] for o in every['recordResults']['outages']}['13']) == set(feeder().loadsBelowElement('line.cb_203'))
+    # The existing circuit's results are those of a run without islands.
+    plainLoc = _prepared(' without islands', _record(model.TEST_OUTAGES))
+    plain = _run(plainLoc, {**settings, 'islandLoadShedding': 'off'})
+    assert plain['reliabilityMetrics']['existing'] == data['reliabilityMetrics']['existing'] and plain['expectedCosts']['existing'] == data['expectedCosts']['existing'] and plain['islandLoads'] == []
+    # With the search On and a Budget the islands go in first and stay, and no trial changes one.
+    searchLoc = _prepared(' with islands and the search', {**_record(model.TEST_OUTAGES), **files})
+    searched = _run(searchLoc, {'islandLoadShedding': 'on', 'budget': '100000'})
+    order = [row['option'] for row in searched['upgrades']]
+    assert order[:2] == ['island south', 'island north'] and 'custom user upgrade 1' in order and searched['summary'][1]['upfront_cost'] <= 100000
+    log = pd.read_csv(Path(searchLoc, model.GREEDY_LOG_FILE), dtype=str, keep_default_na=False)
+    assert not log['option'].str.startswith('island').any() and 'island' not in set(log['kind']) and searched['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['upgraded']['saidi']
+    # With failure rates, whose outages have no start, the islands run too, with no results by date.
+    ratesLoc = _prepared(' with islands and failure rates', files)
+    rates = _run(ratesLoc, {**settings, 'outageSource': 'rates'}, cleared=('customers', 'customUserUpgrades'))
+    assert rates['recordResults'] is None and rates['reliabilityMetrics']['upgraded']['saidi'] < rates['reliabilityMetrics']['existing']['saidi'] and len(rates['islandLoads']) == 101
+    assert not Path(ratesLoc, model.RECORD_YEARS_FILE).exists() and Path(ratesLoc, model.ISLAND_LOADS_FILE).exists()
+    # Failure rates give no times, so nothing overlaps or touches, and the workflow says so and no more.
+    assert 'Overlapping outages: none.' in _methods(ratesLoc) and [line.split(': ')[0] for line in _methods(ratesLoc) if line.startswith('Islands')] == [about for about in abouts if 'during cover' not in about]
+    assert any('or over 24 start hours spread over the year since these outages have no start time, or until power returns.' in line for line in _methods(ratesLoc))
+    # They have the metrics by load group in an average year.
+    assert len(rates['reliabilityGroups']) == 5 and all(g['years'] == [] for g in rates['reliabilityGroups']) and set(pd.read_csv(Path(ratesLoc, model.LOAD_GROUPS_FILE))['year']) == {'all'}
+    _groupsAddUp(rates['reliabilityGroups'], None, 1)
+    # Without islands and critical loads there are all customers alone, no file of groups and no column of loads carried.
+    assert [g['group'] for g in plain['reliabilityGroups']] == ['all'] and not Path(plainLoc, model.LOAD_GROUPS_FILE).exists() and all('loads_carried_by_island' not in r and 'loads_out' in r for o in plain['outages'] for r in o['results'].values())
+    for name in (loc, plainLoc, searchLoc, ratesLoc):
+        shutil.rmtree(name, ignore_errors=True)
+
+
+# The inputs a program such as MicrogridUP gives to show the page as its own.
+CALLER = {'existingCircuitName': 'Without microgrid', 'upgradedCircuitName': 'Microgrid', 'existingCircuitPhrase': 'the circuit without the microgrids',
+    'upgradedCircuitPhrase': 'the circuit with the microgrids', 'islandName': 'microgrid', 'shownSections': 'logs restoration reliability timeline outageLog', 'showDollars': 'off', 'timelineColors': 'circuit'}
+
+
+def _testCallerRun():
+    ''' The seventh set of full model runs, a run as a calling program makes it, iowa240 with two islands and the 13-outage
+	record, against the same run with the model's own names. Its names, sections, dollar switch and timeline colors show in the
+	page and the logs alone, and the results stay as they are but for the texts. '''
+    files, critical = _exampleIslands(feeder())
+    settings = {'defaultModelUpgrades': 'off', 'islandLoadShedding': 'on', 'momentaryMinutes': str(200 / 60)}
+    ownLoc = _prepared(' with its own names', {**_record(model.TEST_OUTAGES), **files})
+    own = _run(ownLoc, settings, cleared=('customers', 'customUserUpgrades'))
+    # A study from before the caller had logs of its own still names itself and its file of log entries, which the run leaves alone.
+    loc = _prepared(' for a caller', {**_record(model.TEST_OUTAGES), **files, 'input_callerLog.csv': 'log,text\nwarning,Line 9 is left out.\nnote,The hours are REopt\'s.\n'})
+    data = _run(loc, {**settings, **CALLER, 'callerName': 'MicrogridUP', 'callerLogDataFileName': 'input_callerLog.csv'}, cleared=('customers', 'customUserUpgrades'))
+    # The two logs hold the model's own entries alone, as many as with the model's own names.
+    warnings, methods = _logged(loc)['warning'].tolist(), _methods(loc)
+    assert len(warnings) == data['loggedWarnings'] == own['loggedWarnings'] and len(methods) == len(_methods(ownLoc)) and not any('MicrogridUP' in line or 'Line 9' in line or 'REopt' in line for line in methods + warnings)
+    # Neither log has a name of the model's own but in the names of the inputs and of the upgraded circuit file.
+    ownNames = re.compile(r'(?i)(existing|upgraded) circuit(?! file)|\bislands?\b(?! (load shedding|survival|file))')
+    left = [(line, found.group()) for line in methods + warnings for found in [ownNames.search(line)] if found]
+    assert not left, left
+    assert any(line.startswith('Microgrids: 2 from input_islands.csv') for line in methods) and any(line.startswith('Microgrids, load shedding: Island Load Shedding is On, so a microgrid carries') for line in methods)
+    assert ('Microgrids, loads outside them: a load outside every microgrid gets nothing from one, so it is out exactly as on the circuit without the microgrids.') in methods
+    assert any('On the Microgrid tab each load has a weighted time, its time out when the outage happens on the circuit with the microgrids' in line for line in methods)
+    # The numbers and the files are those of the run with the model's own names, but for the names of the options and the map's words.
+    drop = ('fileNames', 'mapHtml')
+    texts = lambda ob: re.sub(r'\ba microgrid', 'an island', json.dumps(ob).lower()).replace('microgrid', 'island')
+    assert {k: texts(v) for k, v in data.items() if k not in drop} == {k: texts(v) for k, v in own.items() if k not in drop}, [k for k in own if k not in drop and texts(data[k]) != texts(own[k])]
+    # The outages' file has the run's words in its explanations alone.
+    told, ownTold = (pd.read_csv(Path(place, 'existing_vs_upgraded_outages.csv'), dtype=str, keep_default_na=False) for place in (loc, ownLoc))
+    assert told.drop(columns='outage_time_explanation').equals(ownTold.drop(columns='outage_time_explanation')) and texts(told['outage_time_explanation'].tolist()) == texts(ownTold['outage_time_explanation'].tolist())
+    assert any('Microgrid ' in text for text in told['outage_time_explanation'])
+    for name in (model.RECORD_YEARS_FILE, model.LOAD_GROUPS_FILE, model.RECORD_LOADS_FILE, model.ISLAND_LOADS_FILE):
+        assert Path(loc, name).read_bytes() == Path(ownLoc, name).read_bytes(), name
+    # A cause reads in words on the page, and the data and the files keep its code.
+    assert 'unknown' in data['statistics']['causes'] and any(o['cause'] == 'unknown' for o in data['outages']) and data['causeWords']['unknown'] == 'unknown outage cause'
+    assert 'unknown outage cause' in {row['category'] for row in data['statistics']['existing']['byCause']} and 'unknown' in set(pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv'))['cause'])
+    assert not any('unknown outage cause' in Path(loc, name).read_text() for name in os.listdir(loc) if name.endswith('.csv'))
+    # The metrics by group and by year agree with the run's other numbers.
+    groups = data['reliabilityGroups']
+    assert groups[0]['average'] == data['reliabilityMetrics'] and groups[0]['years'] == data['recordResults']['years'] and [g['loads'] for g in groups] == [r['loads'] for r in [{'loads': data['settings']['loads']}] + data['recordResults']['categories']]
+    _groupsAddUp(groups, data['recordResults']['categories'], 3)
+    # Loads out has every load with a sustained interruption, as many as the row's Customers out, and with the loads carried every load
+    # the outage interrupts, each in one of the two columns.
+    stretches = pd.read_csv(Path(loc, model.RECORD_INTERRUPTIONS_FILE), dtype={'outage_id': str})
+    sustained = stretches[(stretches['kind'] != 'fed') & (stretches['duration_seconds'] > 200 + 1e-3)].groupby(['circuit', 'outage_id'])['load_name'].agg(set)
+    carriedSome = 0
+    for outage, record in zip(data['outages'], data['recordResults']['outages']):
+        for circuit, name in (('existing', 'Existing circuit'), ('upgraded', 'Upgraded circuit')):
+            row, longer = outage['results'][name], sustained.get((name, outage['outage_id']), set())
+            out, carried = (row[key].split(', ') if row[key] else [] for key in ('loads_out', 'loads_carried_by_island'))
+            assert longer <= set(out) and len(longer) == row['customers'], (outage['outage_id'], name)
+            assert sorted(out + carried) == record[circuit]['loads'] and set(carried) <= set(record[circuit]['carried_loads'])
+            carriedSome += len(carried)
+    assert carriedSome > 0 and set(pd.read_csv(Path(loc, 'existing_vs_upgraded_outages.csv')).columns[-3:]) == {'loads_out', 'loads_carried_by_island', 'outage_time_explanation'}
+    _timesInSeconds(loc, data)
+    # The map's legend words name the caller's island, which the map's code reads whatever the word is.
+    restoration = Path(loc, model.RESTORATION_UPGRADED_FILE).read_text()
+    assert 'by microgrid, until repair' in restoration and 'by island' not in restoration and set(pd.read_csv(Path(loc, model.EQUIPMENT_NEW_FILE))['label']) == {'Microgrid'}
+    assert 'by .+?(?:, then out' in Path(omf.omfDir, 'static', 'geoJsonMap', 'v3', 'outageResilienceColorModal.js').read_text()
+    # The page shows the caller's sections alone, in the page's order, with the caller's names as their one source.
+    titles = lambda text: [title for title in re.findall(r'<p class="reportTitle[^>]*>([^<]*)</p>', text)]
+    page, ownPage = __neoMetaModel__.renderTemplate(loc), __neoMetaModel__.renderTemplate(ownLoc)
+    assert titles(page) == ['Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log'] and 'id="logsLine"' in page and 'name="inputForm"' not in page and 'id="npvChart"' not in page
+    # The Annual cost reduction by upgrade section has its chart above its table, and neither is on the caller's page.
+    assert 0 < ownPage.index('id="costReductionChart"') < ownPage.index('id="avoidedCostTable"') and 'id="costReductionChart"' not in page
+    assert titles(ownPage) == ['Model Input', '', 'Annual outage costs', 'Annual cost reduction by upgrade', 'Equipment and upgrade locations', 'Restoration times', 'Reliability metrics', 'Outage timeline', 'Outage log',
+        'New backup generators', 'Protection zones', 'Bill of materials', 'Raw Input and Output Files']
+    assert '"theUpgraded": "the circuit with the microgrids"' in page and 'SHOW_DOLLARS = false, TIMELINE_COLORS = "circuit";' in page and '"theUpgraded": "the upgraded circuit"' in ownPage and 'SHOW_DOLLARS = true, TIMELINE_COLORS = "cause";' in ownPage
+    template = Path(omf.omfDir, 'models', model.modelName + '.html').read_text()
+    code = re.sub(r'(?s)<!--.*?-->|/\*.*?\*/|{#.*?#}', '', re.sub(r'(?m)^\s*//.*$', '', template))
+    assert not re.findall(r'(?i)(?:existing|upgraded) circuit', code), re.findall(r'(?i).{40}(?:existing|upgraded) circuit', code)
+    # The page's own tooltips, the third entry of a column's header, the metrics' texts and OUTAGE_TIPS, name no source and hold no
+    # formula, and the units are in the cells, not in the headings.
+    script = code[code.index('var OUTAGE_TIPS'):]
+    tips = re.findall(r"\['[^']+', (?:true|false), '((?:[^'\\\\]|\\\\.)*)'", script) + re.findall(r"\w+: '((?:[^'\\\\]|\\\\.)*)'", script[:script.index('};')]) + re.findall(r"\d, '((?:[^'\\\\]|\\\\.)*)'\]", script)
+    assert len(tips) > 50 and all(_plainTip(tip) for tip in tips), (len(tips), [tip for tip in tips if not _plainTip(tip)])
+    # MAIFI_E's text has the caller's word for an island in it, so its parts are read one by one.
+    maifi = re.search(r"\['maifi', .*?, \d, '(.*)'\]", script).group(1).split("' + NAMES.anIsland + '")
+    assert len(maifi) == 2 and maifi[1].startswith(' or a backup generator carries the customer and runs out. ') and all(_plainTip(tip) for tip in maifi), maifi
+    assert not re.findall(r'(?i)customer-minutes|outage minutes|click to sort', code) and not re.findall(r"\['[^']*\((?:hours|min|minutes)\)'", script)
+    # Until a run has finished the form shows, so that the model can be run.
+    assert titles(model.template.render(allInputDataDict={**model.defaultInputs(), **CALLER}, allOutputDataDict=None, modelStatus='stopped', modelName=model.modelName)) == ['Model Input']
+    # The page as one file, with the same sections, without omf's header, form, scripts and buttons, and with links to the logs beside it.
+    path = model.writeStandalonePage(loc)
+    text = path.read_text()
+    assert path == Path(loc, 'standalone_page.html') and titles(text) == titles(page) and 'var FILES_BASE = "";' in text and 'plotly.js v2.35.3' in text
+    for part in ('id="header"', 'Open Modeling Framework', '/static/', 'jquery-1.9.1', 'name="inputForm"', 'id="runButton"', 'id="deleteButton"', 'currentUser', 'rawOutput"'):
+        assert part not in text.replace(json.dumps(data['mapHtml'])[1:-1], '') or part == '/static/' and '="/static/' not in text, part
+    # In another folder the links follow the way to the model's folder, or the address given, and the page holds plotly there too.
+    elsewhere = Path(runsDir(), 'pages', 'tab.html')
+    elsewhere.parent.mkdir(exist_ok=True)
+    text = model.writeStandalonePage(loc, elsewhere).read_text()
+    assert f'var FILES_BASE = "../admin/{Path(loc).name.replace(" ", "%20")}/";' in text and 'plotly.js v2.35.3' in text
+    assert 'var FILES_BASE = "/data/run/";' in model.writeStandalonePage(loc, elsewhere, linkBase='/data/run').read_text()
+    # The line at the top names the model's two logs, and a page given the caller's own logs has them for its second line, escaped. The
+    # model's own page and a page without them have the model's line alone. A wrong callerLogs leaves the page as it is.
+    logs = {'name': '</script><b>MGU', 'warningCount': 2, 'warnings': 'pages/warnings.csv', 'workflow': 'pages/workflow.csv'}
+    callerData = lambda text: [json.loads(found) for found in re.findall(r'var callerLogs = (.*);', text)]
+    assert callerData(ownPage) == callerData(page) == callerData(text) == [] and all("logsText('outageResilience', out['loggedWarnings'], fileLink('outageResilience_log_warnings.csv'), fileLink('outageResilience_log_workflow.csv'))" in t
+        for t in (ownPage, page, text)) and (model.WARNINGS_LOG_FILE, model.METHODS_LOG_FILE) == ('outageResilience_log_warnings.csv', 'outageResilience_log_workflow.csv')
+    text = model.writeStandalonePage(loc, elsewhere, callerLogs=logs).read_text()
+    assert callerData(text) == [{'name': '</script><b>MGU', 'warningCount': 2, 'warnings': {'address': 'pages/warnings.csv', 'file': 'warnings.csv'}, 'workflow': {'address': 'pages/workflow.csv', 'file': 'workflow.csv'}}]
+    assert '</script><b>MGU' not in text
+    _raises('callerLogs has the address of a warnings file', model.writeStandalonePage, loc, elsewhere, callerLogs={**logs, 'warningCount': 0})
+    assert elsewhere.read_text() == text
+    # A page without a map leaves the map page out, and input and files never show in a page of its own.
+    inputs = _runInputs(loc)
+    Path(loc, 'allInputData.json').write_text(json.dumps({**inputs, 'shownSections': 'input files npv'}))
+    text = model.writeStandalonePage(loc, elsewhere).read_text()
+    assert titles(text) == [''] and '"mapHtml"' not in text
+    Path(loc, 'allOutputData.json').unlink()
+    _raises('has no results to write a page of. Run the model first.', model.writeStandalonePage, loc)
+    for name in (loc, ownLoc):
+        shutil.rmtree(name, ignore_errors=True)
+
+
+def _testLogFiles(workDir):
+    ''' The two logs of a run, on the small circuit with a recloser of its own at its head and no generation. A run with a warning
+	writes the warnings log, the next one in the same folder without any takes it away, and the workflow log is always there. '''
+    recloser = {'!CMD': 'new', 'object': 'recloser.r_main', 'monitoredobj': 'line.l_main', 'monitoredterm': '1', 'phasetrip': '100', 'groundtrip': '100', 'phasefast': 'a', 'phasedelayed': 'd', 'groundfast': 'a',
+        'grounddelayed': 'd'}
+    tree = [ob for ob in copy.deepcopy(SMALL_TREE) if not ob['object'].startswith('generator.')] + [recloser]
+    header, first = ','.join(model.OUTAGE_COLUMNS) + '\n', '1,equipment,2021-03-05 10:30,2021-03-05 15:30,l_main,overhead_line\n2,equipment,2023-03-05 10:30,2023-03-05 15:30,l_in,overhead_line\n'
+    loc = _prepared(' with and without warnings', {model.DEFAULT_OUTAGES: header + first + '3,equipment,2023-03-05 12:30,2023-03-05 16:30,sw_deep,switch\n', model.DEFAULT_ISLANDS: SMALL_ISLANDS,
+        model.DEFAULT_ISLAND_HOURS: _islandHours(['MG', 'Deep'])})
+    os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+    dss = workDir / 'logs.dss'
+    dssConvert.treeToDss([{'!CMD': 'clear'}] + tree + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}]
+        + [{'!CMD': 'setbusxy', 'bus': bus, 'x': str(-93.6 + i / 1000), 'y': '42.0'} for i, bus in enumerate(('src', 'b1', 'b2', 'b3', 'b4'))], str(dss))
+    dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+    run = lambda: _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    overlapLine = lambda: next(line for line in _methods(loc) if line.startswith('Overlapping outages: '))
+    data = run()
+    # The two outages at one time are one group, on both circuits a warning each.
+    assert data['loggedWarnings'] == 2 and all('Outages 2 and 3 overlap in time' in w for w in _logged(loc)['warning']) and model.WARNINGS_LOG_FILE in data['fileNames']
+    assert overlapLine() == ('Overlapping outages: 1 group, each evaluated as one outage. Where the outages of a group put a load out at overlapping times, that is one interruption, which counts once, in the outage that cut the load off first. '
+        'Outages that are not in one group count apart, even when one starts just as another ends, so a load that both put out has two interruptions.')
+    assert any(line.startswith('Islands, a failure inside during cover: while an overlapping outage inside the island keeps its loads out, the hours run on.') for line in _methods(loc))
+    assert any(line.startswith('Islands, takeover and hours: the loads an island acts for are out for 10 seconds, a momentary interruption, as with a generator') for line in _methods(loc))
+    Path(loc, model.DEFAULT_OUTAGES).write_text(header + first)
+    data = run()
+    assert data['loggedWarnings'] == 0 and not Path(loc, model.WARNINGS_LOG_FILE).exists() and model.WARNINGS_LOG_FILE not in data['fileNames'] and model.METHODS_LOG_FILE in data['fileNames']
+    assert overlapLine() == 'Overlapping outages: none. Outages count apart, even when one starts just as another ends, so a load that both put out has two interruptions.'
+    assert 'logsText(' in __neoMetaModel__.renderTemplate(loc) and model.writeStandalonePage(loc).is_file()
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+def _testIslandGeneration(workDir):
+    ''' The warning on generation already in the circuit leaves out what lies inside an island, on the small circuit. '''
+    loc = _prepared(' with generation in an island', {
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,l_main,overhead_line\n',
+        model.DEFAULT_ISLANDS: SMALL_ISLANDS, model.DEFAULT_ISLAND_HOURS: _islandHours(['MG', 'Deep'])})
+    os.remove(pJoin(loc, model.DEFAULT_FEEDER + '.omd'))
+    dss = _written(workDir / 'small.dss', '')
+    dssConvert.treeToDss([{'!CMD': 'clear'}] + copy.deepcopy(SMALL_TREE) + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+    dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+    data = _run(loc, {'feederName1': 'small', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    der = [w for w in _logged(loc)['warning'] if 'already in the circuit' in w]
+    assert len(der) == 1 and der[0].startswith('1 generation or storage object(s) already in the circuit (gen_out) are not counted as backup power'), der
+    assert data['reliabilityMetrics']['upgraded']['saidi'] < data['reliabilityMetrics']['existing']['saidi']
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+def _testIslandGridlabd():
+    ''' An island works on a GridLAB-D circuit, here Olin Barre Fault with the 51 loads behind the fuse R1203 as an island of
+	2 hours. A 3-hour outage of a line above the fuse is carried for its first 2 hours, and one of a line behind the
+	fuse, inside the island, is not. '''
+    tree, _ = model.readCircuit(Path(omf.omfDir, 'static', 'publicFeeders', 'Olin Barre Fault.omd'))
+    feeder = model.Feeder(tree, [])
+    above = next(e for e in feeder.pathUp('line.r1203')[1:] if feeder.componentType(e) == 'overhead_line')
+    behind = feeder.loadsBelowElement('line.r1203')
+    loc = _prepared(' with an island on a GridLAB-D circuit', {
+        model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + f'\nabove,vegetation,2024-05-01 10:00,2024-05-01 13:00,{above},overhead_line\ninside,vegetation,2024-06-01 10:00,2024-06-01 13:00,17106,overhead_line\n',
+        model.DEFAULT_ISLANDS: ISLANDS_HEADER + ''.join(f'mg,R1203,{feeder.label(load)}\n' for load in behind), model.DEFAULT_ISLAND_HOURS: _islandHours(['mg'])}, 'Olin Barre Fault')
+    data = _run(loc, {'feederName1': 'Olin Barre Fault', 'defaultModelUpgrades': 'off'}, cleared=('customers', 'customUserUpgrades'))
+    outages = {o['outage_id']: o for o in data['recordResults']['outages']}
+    assert outages['above']['upgraded']['carried_loads'] == sorted(feeder.label(load) for load in behind) and outages['inside']['upgraded']['carried_loads'] == []
+    # Each carried load is out for the takeover and the third hour in place of three hours.
+    saved = outages['above']['existing']['customer_minutes'] - outages['above']['upgraded']['customer_minutes']
+    assert abs(saved - len(behind) * (120 - 1 / 6)) < 1e-6 and outages['inside']['existing'] == outages['inside']['upgraded']
+    assert 'by island' in Path(loc, model.RESTORATION_UPGRADED_FILE).read_text() and not Path(loc, model.UPGRADED_CIRCUIT_FILE).exists()
+    shutil.rmtree(loc, ignore_errors=True)
+
+
+# A small OpenDSS circuit whose results can be worked out by hand. The source bus feeds load_out through l_main, the switch
+# sw_mg the loads load_crit and, past l_in, load_soft, and the switch sw_deep behind them load_deep and generation.
+SMALL_TREE = [
+    {'!CMD': 'new', 'object': 'circuit.small', 'bus1': 'src', 'basekv': '12.47', 'phases': '3'},
+    {'!CMD': 'new', 'object': 'linecode.oh_3p', 'nphases': '3', 'r1': '0.3', 'x1': '0.4', 'units': 'mi'},
+    *({'!CMD': 'new', 'object': f'line.{name}', 'bus1': a, 'bus2': b, 'phases': '3', 'linecode': 'oh_3p', 'length': '1000', 'units': 'ft', **({'switch': 'y'} if name.startswith('sw') else {})}
+        for name, a, b in (('l_main', 'src', 'b1'), ('sw_mg', 'b1', 'b2'), ('l_in', 'b2', 'b3'), ('sw_deep', 'b3', 'b4'))),
+    *({'!CMD': 'new', 'object': f'load.{name}', 'bus1': bus, 'phases': '3', 'kv': '12.47', 'kw': '10'} for name, bus in (('load_out', 'b1'), ('load_crit', 'b2'), ('load_soft', 'b3'), ('load_deep', 'b4'))),
+    {'!CMD': 'new', 'object': 'generator.gen_deep', 'bus1': 'b4', 'phases': '3', 'kv': '12.47', 'kw': '10'},
+    {'!CMD': 'new', 'object': 'generator.gen_out', 'bus1': 'b1', 'phases': '3', 'kv': '12.47', 'kw': '10'}]
+
+# What the storage test runs in a process of its own, the model in the directory its argument names.
+STORAGE_RUN = 'import sys; from omf.models import __neoMetaModel__; __neoMetaModel__.runForeground(sys.argv[1])'
+
+
+def _testStorage(workDir):
+    ''' A circuit with storage runs. OpenDSS's fault study crashes the process with an enabled Storage object, so the fault
+	studies leave the circuit's storage out and the power flows keep it. The run is in a process of its own, so that a crash
+	fails this test alone. The small circuit has one enabled storage object, one disabled, which is no concern, and a tie of
+	its own, whose restoration makes the tie check and the second fault study solve it with the tie closed. '''
+    tree = copy.deepcopy(SMALL_TREE) + [{**SMALL_TREE[3], 'object': 'line.tie_own', 'bus1': 'src', 'bus2': 'b4', 'enabled': 'false'}]
+    pack = {'!CMD': 'new', 'object': 'storage.pack', 'bus1': 'b3', 'phases': '3', 'kv': '12.47', 'kwrated': '5', 'kwhrated': '20'}
+    outcomes = {}
+    for name, extra in (('without storage', []), ('with storage', [pack, {**pack, 'object': 'storage.spare', 'enabled': 'false'}])):
+        loc = _prepared(' ' + name, {model.DEFAULT_OUTAGES: ','.join(model.OUTAGE_COLUMNS) + '\n1,equipment,2023-03-05 10:30,2023-03-05 15:30,sw_mg,switch\n',
+            model.DEFAULT_CUSTOM_USER_UPGRADES: ','.join(model.CUSTOM_USER_UPGRADE_COLUMNS) + '\n1,,harden,b2,b3,\n'})
+        for file in (model.DEFAULT_FEEDER + '.omd', model.DEFAULT_CUSTOMERS):
+            os.remove(pJoin(loc, file))
+        dss = workDir / 'storage.dss'
+        dssConvert.treeToDss([{'!CMD': 'clear'}] + tree + extra + [{'!CMD': 'set', 'voltagebases': '[12.47]'}, {'!CMD': 'calcvoltagebases'}, {'!CMD': 'solve'}], str(dss))
+        dssConvert.dssToOmd(str(dss), pJoin(loc, 'small.omd'), RADIUS=0.0004)
+        Path(loc, 'allInputData.json').write_text(json.dumps({**_runInputs(loc), 'feederName1': 'small', 'defaultModelUpgrades': 'off', 'budget': ''}))
+        # OpenDSS crashes when it is loaded in a folder that is gone, so the run starts in one that is there whatever ran before.
+        ran = subprocess.run([sys.executable, '-c', STORAGE_RUN, loc], capture_output=True, text=True, cwd=runsDir())
+        assert ran.returncode == 0 and not Path(loc, 'stderr.txt').exists(), (name, ran.returncode, ran.stdout[-2000:], ran.stderr[-2000:])
+        outcomes[name] = (json.loads(Path(loc, 'allOutputData.json').read_text()), _methods(loc), _logged(loc)['warning'].tolist(), Path(loc, model.UPGRADED_CIRCUIT_FILE).read_text().lower())
+        shutil.rmtree(loc, ignore_errors=True)
+    (plain, plainMethods, plainWarnings, _), (stored, methods, warnings, written) = outcomes['without storage'], outcomes['with storage']
+    # Both fault studies solved, the second with the tie closed too, and the results are the circuit's without storage.
+    assert stored['reliabilityMetrics'] == plain['reliabilityMetrics'] and stored['expectedCosts'] == plain['expectedCosts']
+    assert any(line.startswith('The second fault study solves') and 'tie_own from src to b4 closed with sw_deep open' in line for line in methods), [line for line in methods if 'second fault study' in line]
+    study = lambda lines: next(line for line in lines if line.startswith('The fault study of the circuit as uploaded'))
+    said = ' The circuit\'s 1 storage object is left out of this fault study and of the second one, and stays in every power flow.'
+    assert study(methods).endswith(said) and study(methods).split(' The current each')[0] == study(plainMethods).split(' The current each')[0] and 'storage' not in study(plainMethods), study(methods)
+    about = [w for w in warnings if 'left out of the fault studies' in w]
+    assert len(about) == 1 and about[0].startswith('1 storage object of the circuit (pack) is left out of the fault studies, since OpenDSS\'s fault study cannot run with storage.'), about
+    assert not any('storage object of' in w for w in plainWarnings) and 'storage.pack' in written and 'edit object=storage' not in written
+
 
 
 # The objects that one test hands to the ones after it, each made once, by the test that checks it when there is one, and kept for every
@@ -6653,11 +8090,26 @@ class PartTests(unittest.TestCase):
     def test_inputs(self):
         _testInputs()
 
+    def test_caller_inputs(self):
+        _testCallerInputs(workDir())
+
     def test_helpers(self):
         _testHelpers()
 
     def test_circuit(self):
         withDer()
+
+    def test_commands(self):
+        _testCommands(workDir())
+
+    def test_switch_controls(self):
+        _testSwitchControls(workDir())
+
+    def test_like(self):
+        _testLike(workDir())
+
+    def test_sources(self):
+        _testSources()
 
     def test_gridlabd(self):
         _testGridlabd()
@@ -6704,6 +8156,9 @@ class PartTests(unittest.TestCase):
     def test_evaluator(self):
         _testEvaluator(feeder(), customers(), history(), candidates(), zones(), costs(), beyond(), remoteTie())
 
+    def test_rounded_times(self):
+        _testRoundedTimes(feeder(), customers())
+
     def test_effects(self):
         _testEffects(feeder(), tied(), customers(), history(), candidates(), zones(), costs(), beyond(), workDir())
 
@@ -6715,6 +8170,21 @@ class PartTests(unittest.TestCase):
 
     def test_page_tables(self):
         _testPageTables(feeder(), customers(), history(), zones(), costs())
+
+    def test_island_files(self):
+        _testIslandFiles(workDir())
+
+    def test_islands(self):
+        _testIslands(workDir())
+
+    def test_momentary_islands(self):
+        _testMomentaryIslands(workDir())
+
+    def test_record_results(self):
+        _testRecordResults(workDir())
+
+    def test_explanations(self):
+        _testExplanations(feeder(), tied(), customers(), costs(), workDir())
 
 
 class ModelRunTests(unittest.TestCase):
@@ -6729,11 +8199,44 @@ class ModelRunTests(unittest.TestCase):
     def test_combined_runs(self):
         _testCombinedRuns()
 
+    def test_working_directory(self):
+        _testWorkingDirectory()
+
+    def test_under_floor_runs(self):
+        _testUnderFloorRuns()
+
     def test_no_upgrades_error(self):
         _testNoUpgradesError()
 
     def test_removed_files(self):
         _testRemovedFiles()
+
+    def test_command_run(self):
+        _testCommandRun(workDir())
+
+    def test_source_voltage(self):
+        _testSourceVoltage()
+
+    def test_source_run(self):
+        _testSourceRun(workDir())
+
+    def test_storage(self):
+        _testStorage(workDir())
+
+    def test_island_runs(self):
+        _testIslandRuns()
+
+    def test_caller_run(self):
+        _testCallerRun()
+
+    def test_log_files(self):
+        _testLogFiles(workDir())
+
+    def test_island_generation(self):
+        _testIslandGeneration(workDir())
+
+    def test_island_gridlabd(self):
+        _testIslandGridlabd()
 
 
 if __name__ == '__main__':

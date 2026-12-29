@@ -1909,9 +1909,9 @@ class RestorationColorFile extends ColorFile {
 /**
  * - Colors one column of a restoration file (a coloring file whose entry has "useRestorationColoring" true, as outageResilience's
  *   map_existing_restoration_times.csv and map_upgraded_restoration_times.csv). A value is a number, such as a load's SAIDI "215.9", or a time out in
- *   words, as "Out 4.9 h, until repair", "Out 60 min, until switched on", "Out 30 s, until switched on", "5 min or less" or "60 s or less",
+ *   words, as "Out 4.9 h, until repair", "Out 60 min, until switched on", "Out 30 s, until switched on", "5 min or less" or "200 s or less",
  *   or for a load a generator carries "Fed 10.5 h by generator, until repair", "Fed 120 min by generator, until switched on" or "Fed 25.0 h
- *   by generator, then out 120 min, until repair", and a special value has colors of its own, "Failed component" pure red (specialColors) and
+ *   by generator, then out 120 min, until repair" ("by island" for a load an island carries, "by island or generator" with both, with the run's own word for an island), and a special value has colors of its own, "Failed component" pure red (specialColors) and
  *   the special values of the map's restoration files in theirs (RestorationColorFile), red and #11da8d for "Failed component with
  *   vegetation trimming"
  *  - The values are counted and sorted over the column of the same name in every restoration file of the map, so a value has one color in
@@ -2160,7 +2160,7 @@ class RestorationColorMap extends ColorMap {
      *  - A number, as "215.9", sorts by its value and keeps its decimals for its label
      *  - A time out in words sorts by its minutes out, its time read as outageResilience writes a time that stands alone, whole seconds
      *    ("30 s"), whole minutes ("120 min") or hours to one decimal with thousands separators ("4.9 h", "1,234.5 h"). "Out 4.9 h, until
-     *    repair" sorts above "Out 4.9 h, until switched on", and "5 min or less" or "60 s or less" below both at the same minutes
+     *    repair" sorts above "Out 4.9 h, until switched on", and "5 min or less" or "200 s or less" below both at the same minutes
      *  - A time out of a load a generator carries, as "Fed 10.5 h by generator, until repair" or "Fed 25.0 h by generator, then out 120 min,
      *    until repair", sorts by its minutes out after "then out", 0 without it, then by its end as the other words do, and then by its time
      *    fed, which is 0 for the other words
@@ -2173,8 +2173,9 @@ class RestorationColorMap extends ColorMap {
             return {number: Number(value), rank: 0, fed: 0, isNumber: true, decimals: number[2] === undefined ? 0 : number[2].length};
         }
         const ranks = {', until repair': 2, ', until switched on': 1, ' or less': 0};
-        // - A load a generator carries, its time fed, the time it is out after the generator's cover ends when there is one, and its end
-        const fed = /^Fed (\S+ \S+) by generator(?:, then out (\S+ \S+))?(, until repair|, until switched on)$/.exec(value);
+        // - A load a generator carries, its time fed, what carries it, the time it is out after the generator's cover ends when there is one,
+        //   and its end. What carries it is "generator", the run's own word for an island, which can be any text, or that word "or generator"
+        const fed = /^Fed (\S+ \S+) by .+?(?:, then out (\S+ \S+))?(, until repair|, until switched on)$/.exec(value);
         if (fed !== null) {
             const carried = RestorationColorMap.#minutes(fed[1]);
             const out = fed[2] === undefined ? 0 : RestorationColorMap.#minutes(fed[2]);
@@ -2197,11 +2198,12 @@ class RestorationColorMap extends ColorMap {
 
     /**
      * @param {string} text - a time as outageResilience writes a time that stands alone, as "30 s", "120 min" or "1,234.5 h"
-     * @returns {(number|null)} its minutes, or null for a text that is not such a time, whole seconds or minutes or hours with one decimal
+     * @returns {(number|null)} its minutes, or null for a text that is not such a time, seconds, which a momentary
+     *  threshold can have to a thousandth ("199.8 s"), whole minutes or hours with one decimal
      */
     static #minutes(text) {
-        const time = /^(\d{1,3}(?:,\d{3})*)(\.\d)? (s|min|h)$/.exec(text);
-        if (time === null || (time[2] !== undefined) !== (time[3] === 'h')) {
+        const time = /^(\d{1,3}(?:,\d{3})*)(\.\d{1,3})? (s|min|h)$/.exec(text);
+        if (time === null || (time[3] === 'h' && (time[2] || '').length !== 2) || (time[3] === 'min' && time[2] !== undefined)) {
             return null;
         }
         const amount = Number(time[1].replace(/,/g, '') + (time[2] || ''));

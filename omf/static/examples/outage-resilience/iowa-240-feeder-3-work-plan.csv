@@ -1,3 +1,4 @@
 upgrade_id,description,upgrade,bus1,bus2,up_front_cost
 1,Trimming on the backbone of feeder 3,vegetation,bus3030,bus3053,
 2,Recloser on the backbone of feeder 3,recloser,bus3030,bus3035,
+3,Standby generator for the home at load 3056,generator,t_bus3056_l,,9000
